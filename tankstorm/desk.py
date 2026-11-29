@@ -492,11 +492,31 @@ def set_member(team_id, user_id, on) -> str:
     return kick(team_id, user_id)
 
 
-def order(team_id, op, city_id) -> tuple:
-    """让接受了指挥的队员做同一件事。组织者自己总是做。返回 (错误, 每人一行的说明)。"""
+def order(team_id, op, city_id, user_ids=None) -> tuple:
+    """让接受了指挥的队员做同一件事。不指定人时组织者自己总是做。
+
+    user_ids 有值时只调动这些人，组织者没被点到就不做。
+    返回 (错误, 每人一行的说明)。
+    """
     op = str(op or "")
     if op not in _OPS:
         return "没有这个操作", []
+    picked = None
+    if user_ids is not None:
+        if isinstance(user_ids, (str, int)):
+            user_ids = [user_ids]
+        if not isinstance(user_ids, (list, tuple)):
+            return "成员不对", []
+        picked = []
+        for raw in user_ids:
+            try:
+                uid = int(raw)
+            except (TypeError, ValueError):
+                return "成员不对", []
+            if uid > 0 and uid not in picked:
+                picked.append(uid)
+        if not picked:
+            return "先选要调动的人", []
     try:
         team_id = int(team_id)
         city_id = int(city_id or 0)
@@ -515,13 +535,19 @@ def order(team_id, op, city_id) -> tuple:
         owner = int((citydb.city_map().get(city_id) or {}).get("owner") or 0)
         if owner == int(team["country_id"]):
             return "这是己方城市", []
-        citydb.clear_team_hits(team_id)
+        if picked is None:
+            citydb.clear_team_hits(team_id)
     members = _member_rows(team_id)
     if not members:
         return "队里还没有人", []
+    wanted = set(picked or [])
     lines = []
     seen = {}
+    seen_ids = set()
     for who in members:
+        if wanted and who["id"] not in wanted:
+            continue
+        seen_ids.add(who["id"])
         name = who["username"] or str(who["id"])
         if who["state"] == "out":
             lines.append(f"{name}：已退出，跳过")
@@ -548,6 +574,10 @@ def order(team_id, op, city_id) -> tuple:
             lines.append(f"{name}：{why}")
         else:
             lines.append(f"{name}：已排队，{_OPS[op]}")
+    if wanted:
+        for uid in picked:
+            if uid not in seen_ids:
+                lines.append(f"{uid}：不在这支编队里")
     return "", lines
 
 

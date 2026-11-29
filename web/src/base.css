@@ -466,6 +466,8 @@ img.scan-qr { width: 280px; }
 .desk-look h3 { margin: 0 0 6px; font-size: 15px; }
 .desk-look table { margin-top: 8px; }
 .desk-look th, .desk-look td { padding: 6px 8px; }
+.desk-call { display: flex; flex-direction: column; gap: 6px; }
+.desk-call label { display: flex; gap: 6px; align-items: center; margin: 0; }
 .desk-tools { display: flex; flex-wrap: wrap; gap: 6px; }
 .desk-tools button { margin: 0; }
 .desk-lines { margin: 0; padding-left: 18px; }
