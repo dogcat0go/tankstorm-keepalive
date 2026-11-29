@@ -19,6 +19,9 @@ const armed = ref(false);
 const asked = ref(0);
 const cityId = ref(0);
 const called = ref([]);
+const lookOn = ref(false);
+const lookCity = ref(0);
+const lookPage = ref(0);
 const organizerId = ref("");
 const countryId = ref("");
 const newName = ref("国战编队");
@@ -284,6 +287,9 @@ watch(organizer, (who) => {
 watch([teamId, hitWho, hitResult, hitQ], () => {
   hitPage.value = 1;
 });
+watch(cityId, (id) => {
+  if (lookOn.value && id !== lookCity.value) lookOn.value = false;
+});
 
 const squad = computed(() => {
   const current = team.value;
@@ -363,7 +369,44 @@ const looks = computed(() => {
   return rows;
 });
 
-const shownLook = computed(() => looks.value.find((row) => row.look.city === cityId.value) || null);
+const shownLook = computed(() => {
+  const rows = looks.value.filter((row) => row.look.city === cityId.value);
+  return rows.find((row) => Number(row.look.page) === lookPage.value) || rows[0] || null;
+});
+const lookBag = computed(() => (shownLook.value && shownLook.value.look) || null);
+const lookLocal = computed(() => {
+  const look = lookBag.value;
+  return !!(look && look.page == null && (look.players || []).length > 15);
+});
+const lookRows = computed(() => {
+  const look = lookBag.value;
+  if (!look || !lookOn.value) return [];
+  const all = look.players || [];
+  if (look.page == null) return all.slice(lookPage.value * 15, lookPage.value * 15 + 15);
+  if (Number(look.page) !== lookPage.value) return [];
+  return all.slice(0, 15);
+});
+const lookPages = computed(() => {
+  const look = lookBag.value;
+  if (!look) return 0;
+  if (look.page == null) return Math.max(1, Math.ceil((look.players || []).length / 15));
+  if (look.count == null) return 0;
+  return Math.max(1, Math.ceil(Number(look.count) / 15));
+});
+const lookWaiting = computed(() => {
+  if (!lookOn.value || !city.value) return false;
+  const look = lookBag.value;
+  if (!look) return asked.value === city.value.id;
+  if (look.page == null) return false;
+  return Number(look.page) !== lookPage.value;
+});
+const lookNext = computed(() => {
+  const look = lookBag.value;
+  if (!look || lookWaiting.value) return false;
+  if (look.page == null) return (lookPage.value + 1) * 15 < (look.players || []).length;
+  if (lookPages.value) return lookPage.value + 1 < lookPages.value;
+  return !!look.full;
+});
 function sideOf(p) {
   const mine = team.value ? Number(team.value.country_id) || 0 : 0;
   const side = Number(p.country) || 0;
@@ -371,7 +414,8 @@ function sideOf(p) {
   return side === mine ? "己方" : "敌方";
 }
 const opening = computed(() => {
-  if (!city.value || shownLook.value) return "";
+  const look = lookBag.value;
+  if (!city.value || (look && !lookWaiting.value)) return "";
   const id = String(city.value.id);
   for (const a of members.value) {
     const note = a.desk_note || "";
@@ -520,10 +564,41 @@ function runOn(c, op) {
     send("command", { team_id: team.value.id, op: "morale", city_id: 0 });
     return;
   }
-  if (op === "open") asked.value = c.id;
+  if (op === "open") {
+    sendOpen(0);
+    return;
+  }
   const body = { team_id: team.value.id, op, city_id: c.id };
   if (mine.length) body.user_ids = mine;
   send("command", body);
+}
+
+function sendOpen(page) {
+  if (!team.value || !city.value || busy.value) return;
+  if (team.value.task !== "run") {
+    err.value = team.value.task === "pause" ? "编队任务暂停着，先继续" : "先开始编队任务";
+    return;
+  }
+  lookOn.value = true;
+  lookCity.value = city.value.id;
+  lookPage.value = page;
+  asked.value = city.value.id;
+  const body = { team_id: team.value.id, op: "open", city_id: city.value.id };
+  if (page > 0) body.page = page;
+  send("command", body);
+}
+
+function turnLook(step) {
+  if (busy.value) return;
+  const next = lookPage.value + step;
+  if (next < 0) return;
+  if (lookLocal.value) {
+    if (next >= lookPages.value) return;
+    lookPage.value = next;
+    return;
+  }
+  if (step > 0 && !lookNext.value) return;
+  sendOpen(next);
 }
 
 function pick(c) {
@@ -565,7 +640,7 @@ onUnmounted(() => {
 
 <template>
   <h2>指挥测试</h2>
-  <p class="muted">编队名称默认是国战编队，可以改。创建后填写对方账号发出邀请。对方接受前是等待加入，接受后是已加入；退出或被踢出是已退出。名单上另显示在线或离线、当前所在城市，以及这个号配置的最多恢复卡。城市用保活已经记下的位置，页面每秒看一次。指挥者可以踢人。管理在这个测试页。成员要在自己的页面看到编队，需要在账号配置里勾上「参与指挥测试」。编队任务有开始、暂停和结束。结束之后队员还在，下次可以直接再开始。进行中或暂停时，已加入的号自己的攻打和日常先停，退出或任务结束后再继续。下面是这一次任务的现场战报，最近 50 条，可以按人和结果筛。重新开始、结束、重新点攻打，或者有人加入、退出、被踢，这些记录就清掉。打不过仍记在原来的战败库。有人被打回去时，没在战败库里的队员会先打这个敌人。先点一座城，再点移动、攻打或打开城市。按住地图拖动，滚轮或双指缩放。点中的城市亮一圈，成员所在的城市也有一圈，人走到哪就跟到哪。指挥者自己会做。已加入的号才会跟着做。勾选成员再点移动或攻打，就只调动勾上的人去选中的城。不勾选仍是全队一起做。移动只走路。补士气只在本国首都和相邻城，体力要大于 70。攻打会走进敌方城，有人就打，空城会占领，一次最多 8 座城。打开城市在旁边列出城里的人，敌我都看，并写出城里一共有多少人。只看前 5 页，不打。</p>
+  <p class="muted">编队名称默认是国战编队，可以改。创建后填写对方账号发出邀请。对方接受前是等待加入，接受后是已加入；退出或被踢出是已退出。名单上另显示在线或离线、当前所在城市，以及这个号配置的最多恢复卡。城市用保活已经记下的位置，页面每秒看一次。指挥者可以踢人。管理在这个测试页。成员要在自己的页面看到编队，需要在账号配置里勾上「参与指挥测试」。编队任务有开始、暂停和结束。结束之后队员还在，下次可以直接再开始。进行中或暂停时，已加入的号自己的攻打和日常先停，退出或任务结束后再继续。下面是这一次任务的现场战报，最近 50 条，可以按人和结果筛。重新开始、结束、重新点攻打，或者有人加入、退出、被踢，这些记录就清掉。打不过仍记在原来的战败库。有人被打回去时，没在战败库里的队员会先打这个敌人。先点一座城，再点移动、攻打或打开城市。按住地图拖动，滚轮或双指缩放。点中的城市亮一圈，成员所在的城市也有一圈，人走到哪就跟到哪。指挥者自己会做。已加入的号才会跟着做。勾选成员再点移动或攻打，就只调动勾上的人去选中的城。不勾选仍是全队一起做。移动只走路。补士气只在本国首都和相邻城，体力要大于 70。攻打会走进敌方城，有人就打，空城会占领，一次最多 8 座城。打开城市在地图上弹出城里的人，一页 15 人，下面可以翻页。敌我都看，并写出城里一共有多少人。不打。</p>
   <p v-if="err" class="err">{{ err }}</p>
   <div class="desk-manage">
     <form class="lock-row" @submit.prevent="makeTeam()">
@@ -645,6 +720,46 @@ onUnmounted(() => {
         </g>
       </svg>
       <p v-else class="muted">城市目录还没装上。</p>
+      <div
+        v-if="lookOn && city"
+        class="desk-pop"
+        role="dialog"
+        aria-label="城里的人"
+        @pointerdown.stop
+        @wheel.stop>
+        <div class="desk-pop-head">
+          <h3>打开 {{ city.name }}</h3>
+          <button type="button" class="ghost" @click="lookOn = false">关闭</button>
+        </div>
+        <p class="muted">城里共 {{ !lookBag || lookBag.count == null ? "人数未知" : lookBag.count + " 人" }}<template v-if="lookBag && lookBag.owner_name"> · 归属 {{ lookBag.owner_name }}</template> · 这一页 {{ lookRows.length }} 人</p>
+        <p v-if="opening" class="muted">{{ opening }}</p>
+        <p v-else-if="lookWaiting" class="muted">正在打开第 {{ lookPage + 1 }} 页。</p>
+        <p v-else-if="lookBag" class="muted">{{ lookBag.note }}</p>
+        <div class="desk-pop-body">
+          <table v-if="lookRows.length">
+            <thead>
+              <tr><th>名字</th><th>阵营</th><th>UID</th><th>等级</th><th>士气</th><th>战力</th><th></th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="p in lookRows" :key="p.uid">
+                <td>{{ p.name || "—" }}</td>
+                <td>{{ sideOf(p) }}</td>
+                <td>{{ p.uid }}</td>
+                <td>{{ p.lvl }}</td>
+                <td>{{ p.morale }}</td>
+                <td>{{ p.power }}</td>
+                <td>{{ p.vip ? "VIP" : "" }}<template v-if="p.officer"> 官职{{ p.officer }}</template></td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-else-if="!lookWaiting && !opening" class="muted">这一页没有人。</p>
+        </div>
+        <p class="muted pager">
+          <button type="button" class="ghost" :disabled="lookPage <= 0 || busy" @click="turnLook(-1)">上一页</button>
+          第 {{ lookPage + 1 }}<template v-if="lookPages"> / {{ lookPages }}</template> 页
+          <button type="button" class="ghost" :disabled="!lookNext || busy" @click="turnLook(1)">下一页</button>
+        </p>
+      </div>
     </div>
     <div class="desk-side">
       <div v-if="team && members.length" class="desk-call">
@@ -665,33 +780,6 @@ onUnmounted(() => {
       <ul v-if="lines.length" class="desk-lines">
         <li v-for="(line, i) in lines" :key="i">{{ line }}</li>
       </ul>
-      <div v-if="city" class="desk-look">
-        <h3>打开 {{ city.name }}</h3>
-        <p v-if="opening" class="muted">{{ opening }}</p>
-        <template v-else-if="shownLook">
-          <p class="muted">城里共 {{ shownLook.look.count == null ? "人数未知" : shownLook.look.count + " 人" }}<template v-if="shownLook.look.owner_name"> · 归属 {{ shownLook.look.owner_name }}</template> · 列出 {{ (shownLook.look.players || []).length }} 人</p>
-          <p class="muted">{{ shownLook.look.note }}</p>
-          <table v-if="(shownLook.look.players || []).length">
-            <thead>
-              <tr><th>名字</th><th>阵营</th><th>UID</th><th>等级</th><th>士气</th><th>战力</th><th></th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="p in shownLook.look.players" :key="p.uid">
-                <td>{{ p.name || "—" }}</td>
-                <td>{{ sideOf(p) }}</td>
-                <td>{{ p.uid }}</td>
-                <td>{{ p.lvl }}</td>
-                <td>{{ p.morale }}</td>
-                <td>{{ p.power }}</td>
-                <td>{{ p.vip ? "VIP" : "" }}<template v-if="p.officer"> 官职{{ p.officer }}</template></td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-else class="muted">前 5 页没有人。</p>
-        </template>
-        <p v-else-if="asked === city.id" class="muted">正在打开，名单和总人数马上出现在这里。</p>
-        <p v-else class="muted">点「打开城市」看这座城里的人，敌我都列出来，并写出总人数。只看前 5 页。</p>
-      </div>
     </div>
   </div>
   <section v-if="team" class="desk-hits" aria-label="攻打状态">

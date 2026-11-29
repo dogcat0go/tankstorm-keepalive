@@ -4980,16 +4980,25 @@ _DESK_OPS = ("move", "morale", "open", "attack")
 
 def _parse_desk(raw) -> tuple:
     text = str(raw or "").strip()
-    op, _, city = text.partition(":")
+    parts = text.split(":")
+    op = parts[0] if parts else ""
     if op not in _DESK_OPS:
-        return "", 0
+        return "", 0, 0
     try:
-        cid = int(city or 0)
+        cid = int(parts[1] or 0) if len(parts) > 1 else 0
     except ValueError:
-        return "", 0
+        return "", 0, 0
+    page = 0
+    if len(parts) > 2:
+        try:
+            page = int(parts[2] or 0)
+        except ValueError:
+            return "", 0, 0
     if op != "morale" and cid <= 0:
-        return "", 0
-    return op, cid
+        return "", 0, 0
+    if op != "open" or page < 0:
+        page = 0
+    return op, cid, page
 
 
 def note_game_country(country, user_id: int = 0) -> None:
@@ -5072,8 +5081,8 @@ def fight_hold() -> str:
     return ""
 
 
-def request_desk(user_id: int, op: str, city_id=0) -> str:
-    """给这条攻打线程排一条指挥。成功返回空字符串。"""
+def request_desk(user_id: int, op: str, city_id=0, page=0) -> str:
+    """给这条攻打线程排一条指挥。成功返回空字符串。打开城市时可指定页，从 0 起。"""
     user_id = int(user_id or 0)
     op = str(op or "")
     if op not in _DESK_OPS:
@@ -5082,6 +5091,14 @@ def request_desk(user_id: int, op: str, city_id=0) -> str:
         cid = int(city_id or 0)
     except (TypeError, ValueError):
         return "城市不对"
+    try:
+        page = int(page or 0)
+    except (TypeError, ValueError):
+        return "页码不对"
+    if page < 0 or page > 2000:
+        return "页码不对"
+    if op != "open":
+        page = 0
     label = ""
     if op != "morale":
         if cid <= 0:
@@ -5100,11 +5117,14 @@ def request_desk(user_id: int, op: str, city_id=0) -> str:
         return "攻打暂停着，先点继续"
     verb = {"move": "移动到", "attack": "攻打", "open": "打开", "morale": "补士气"}[op]
     where = verb if op == "morale" else f"{verb} {cid} {label}".strip()
+    if op == "open" and page > 0:
+        where = f"{where} 第 {page + 1} 页"
     if status.get("phase") == "running":
         note = f"打完这一单就{where}"
     else:
         note = f"开始{where}"
-    _upsert_signal(_mark_name("desk", user_id), f"{op}:{cid}")
+    mark = f"{op}:{cid}:{page}" if op == "open" and page > 0 else f"{op}:{cid}"
+    _upsert_signal(_mark_name("desk", user_id), mark)
     note_desk_text(note, user_id)
     return ""
 
@@ -5117,41 +5137,45 @@ def clear_desk(user_id: int) -> None:
 
 
 def desk_pending(user_id: int = 0) -> tuple:
-    """这条攻打线程还没领走的指挥。没有返回 ("", 0)。"""
+    """这条攻打线程还没领走的指挥。没有返回 ("", 0, 0)。"""
     user_id = int(user_id or attack_context_user() or 0)
     if not user_id or (shutdown_due(user_id) and shutdown_covers_context()):
-        return "", 0
+        return "", 0, 0
     return _parse_desk(_signal_value(_mark_name("desk", user_id)))
 
 
 def desk_waiting(user_id: int = 0) -> bool:
-    op, _city = desk_pending(user_id)
+    op, _city, _page = desk_pending(user_id)
     return bool(op)
 
 
 def take_desk() -> tuple:
     """领走这次指挥。领过就不再做第二次。"""
     user_id = attack_context_user()
-    op, cid = desk_pending(user_id)
+    op, cid, page = desk_pending(user_id)
     if not op:
-        return "", 0
+        return "", 0, 0
     _delete_signal(_mark_name("desk", user_id))
-    return op, cid
+    return op, cid, page
 
 
-def restore_desk(op: str, city_id: int) -> None:
+def restore_desk(op: str, city_id: int, page: int = 0) -> None:
     """指挥做到一半被超级强攻打断。放回去，重新登录后再做。"""
     user_id = int(attack_context_user() or 0)
     op = str(op or "")
     try:
         cid = int(city_id or 0)
+        page = int(page or 0)
     except (TypeError, ValueError):
         return
     if not user_id or op not in _DESK_OPS:
         return
     if op != "morale" and cid <= 0:
         return
-    _upsert_signal(_mark_name("desk", user_id), f"{op}:{cid}")
+    if op != "open" or page < 0:
+        page = 0
+    mark = f"{op}:{cid}:{page}" if op == "open" and page > 0 else f"{op}:{cid}"
+    _upsert_signal(_mark_name("desk", user_id), mark)
     mark_attack_resume(user_id)
 
 
