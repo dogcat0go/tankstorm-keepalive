@@ -1671,7 +1671,8 @@ def _handler(config: dict):
                         why = desk.set_task(data.get("team_id"), data.get("state"))
                     elif action == "command":
                         why, lines = desk.order(
-                            data.get("team_id"), data.get("op"), data.get("city_id"))
+                            data.get("team_id"), data.get("op"), data.get("city_id"),
+                            data.get("user_ids"), data.get("page"))
                     else:
                         why = "没有这个操作"
                     if why:

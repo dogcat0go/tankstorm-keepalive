@@ -492,11 +492,39 @@ def set_member(team_id, user_id, on) -> str:
     return kick(team_id, user_id)
 
 
-def order(team_id, op, city_id) -> tuple:
-    """让接受了指挥的队员做同一件事。组织者自己总是做。返回 (错误, 每人一行的说明)。"""
+def order(team_id, op, city_id, user_ids=None, page=0) -> tuple:
+    """让接受了指挥的队员做同一件事。不指定人时组织者自己总是做。
+
+    user_ids 有值时只调动这些人，组织者没被点到就不做。
+    返回 (错误, 每人一行的说明)。
+    """
     op = str(op or "")
     if op not in _OPS:
         return "没有这个操作", []
+    picked = None
+    if user_ids is not None:
+        if isinstance(user_ids, (str, int)):
+            user_ids = [user_ids]
+        if not isinstance(user_ids, (list, tuple)):
+            return "成员不对", []
+        picked = []
+        for raw in user_ids:
+            try:
+                uid = int(raw)
+            except (TypeError, ValueError):
+                return "成员不对", []
+            if uid > 0 and uid not in picked:
+                picked.append(uid)
+        if not picked:
+            return "先选要调动的人", []
+    try:
+        page = int(page or 0)
+    except (TypeError, ValueError):
+        return "页码不对", []
+    if page < 0 or page > 2000:
+        return "页码不对", []
+    if op != "open":
+        page = 0
     try:
         team_id = int(team_id)
         city_id = int(city_id or 0)
@@ -515,13 +543,19 @@ def order(team_id, op, city_id) -> tuple:
         owner = int((citydb.city_map().get(city_id) or {}).get("owner") or 0)
         if owner == int(team["country_id"]):
             return "这是己方城市", []
-        citydb.clear_team_hits(team_id)
+        if picked is None:
+            citydb.clear_team_hits(team_id)
     members = _member_rows(team_id)
     if not members:
         return "队里还没有人", []
+    wanted = set(picked or [])
     lines = []
     seen = {}
+    seen_ids = set()
     for who in members:
+        if wanted and who["id"] not in wanted:
+            continue
+        seen_ids.add(who["id"])
         name = who["username"] or str(who["id"])
         if who["state"] == "out":
             lines.append(f"{name}：已退出，跳过")
@@ -541,13 +575,17 @@ def order(team_id, op, city_id) -> tuple:
             else:
                 lines.append(f"{name}：和{other}共用攻打 QQ，跟着这一条一起做")
             continue
-        why = citydb.request_desk(who["id"], op, city_id)
+        why = citydb.request_desk(who["id"], op, city_id, page)
         if qq:
             seen[qq] = (name, why)
         if why:
             lines.append(f"{name}：{why}")
         else:
             lines.append(f"{name}：已排队，{_OPS[op]}")
+    if wanted:
+        for uid in picked:
+            if uid not in seen_ids:
+                lines.append(f"{uid}：不在这支编队里")
     return "", lines
 
 
@@ -622,20 +660,26 @@ def _run_attack(rec, sock, config, beater, city, country_war):
     _note_here(out)
 
 
-def _open_city(rec, sock, config, city, country_war):
+def _open_city(rec, sock, config, city, country_war, page=0):
+    try:
+        page = max(0, int(page or 0))
+    except (TypeError, ValueError):
+        page = 0
     label = _label(city)
-    citydb.note_desk_text(f"正在打开 {label}")
+    citydb.note_desk_text(f"正在打开 {label} 第 {page + 1} 页")
     my = _country(rec, config, country_war)
     with _lane():
         out = country_war.list_city_players(
             rec, sock, config, city, country=my or 0,
-            start_page=0, end_page=4)
+            start_page=page, end_page=page)
     why = str((out or {}).get("原因") or "").strip()
     players = []
+    seen = 0
     self_uid = str(getattr(rec, "uid", "") or "")
     for row in (out or {}).get("玩家") or []:
         if not isinstance(row, dict):
             continue
+        seen += 1
         uid = str(row.get("uid") or "")
         if self_uid and uid == self_uid:
             continue
@@ -652,8 +696,6 @@ def _open_city(rec, sock, config, city, country_war):
             "power": row.get("combatPowerValue") or 0,
             "country": int(country) if isinstance(country, int) and not isinstance(country, bool) else 0,
         })
-        if len(players) >= 80:
-            break
     owner = (out or {}).get("owner")
     owner_id = int(owner) if isinstance(owner, int) and not isinstance(owner, bool) else 0
     count = (out or {}).get("userCnt")
@@ -663,27 +705,33 @@ def _open_city(rec, sock, config, city, country_war):
     if why:
         note = why
     elif total is None:
-        note = f"前 5 页看到 {len(players)} 人"
+        note = f"第 {page + 1} 页看到 {len(players)} 人"
     else:
-        note = f"城里共 {total} 人，前 5 页看到 {len(players)} 人"
+        note = f"城里共 {total} 人，第 {page + 1} 页看到 {len(players)} 人"
     citydb.save_desk_look({
         "city": city,
         "name": citydb.city_name(city) or "",
         "owner": owner_id,
         "owner_name": citydb.country_name(owner_id) if owner_id else "",
         "count": total,
+        "page": page,
+        "full": seen >= 15,
         "players": players,
         "note": note,
     })
     citydb.note_desk_text(f"打开 {label}：{note}")
 
 
-def run_command(rec, sock, config, beater, op: str, city: int) -> None:
+def run_command(rec, sock, config, beater, op: str, city: int, page: int = 0) -> None:
     """攻打线程已经领走的一条指挥。连接断了照旧把 OSError 抛出去。"""
     from . import country_war
 
     op = str(op or "")
     city = int(city or 0)
+    try:
+        page = max(0, int(page or 0))
+    except (TypeError, ValueError):
+        page = 0
     citydb.note_desk_driving(True)
     try:
         if op == "move":
@@ -691,7 +739,7 @@ def run_command(rec, sock, config, beater, op: str, city: int) -> None:
         elif op == "morale":
             _run_morale(rec, sock, config, country_war)
         elif op == "open":
-            _open_city(rec, sock, config, city, country_war)
+            _open_city(rec, sock, config, city, country_war, page)
         elif op == "attack":
             _run_attack(rec, sock, config, beater, city, country_war)
     finally:

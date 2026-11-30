@@ -18,6 +18,10 @@ const tool = ref("");
 const armed = ref(false);
 const asked = ref(0);
 const cityId = ref(0);
+const called = ref([]);
+const lookOn = ref(false);
+const lookCity = ref(0);
+const lookPage = ref(0);
 const organizerId = ref("");
 const countryId = ref("");
 const newName = ref("国战编队");
@@ -40,6 +44,10 @@ let wheelX = 0;
 let wheelY = 0;
 let panDX = 0;
 let panDY = 0;
+let pinchWant = null;
+let pinch = null;
+let pointing = false;
+const fingers = new Map();
 
 const PALETTE = ["#c45c26", "#2f6f4e", "#3d5a80", "#8c3a4b", "#6b5b2a", "#3f6f8c", "#7a4e2d", "#4d5d3a", "#6a4c7a", "#8a5a2b", "#2c6e6a", "#7d3b3b", "#4a6741", "#5c4a32", "#345e7d", "#6e4b3a"];
 
@@ -118,36 +126,12 @@ function scheduleCam() {
   camFrame = requestAnimationFrame(flushCam);
 }
 
-function flushCam() {
-  camFrame = 0;
-  const svg = mapSvg.value;
-  if (!svg) {
-    wheelDY = 0;
-    panDX = 0;
-    panDY = 0;
-    return;
-  }
-  if (panDX || panDY) {
-    const u = unitScale(svg);
-    camX -= panDX * u.x;
-    camY -= panDY * u.y;
-    panDX = 0;
-    panDY = 0;
-    clampCam();
-    paintCam();
-  }
-  if (!wheelDY || !svg.getScreenCTM()) {
-    wheelDY = 0;
-    return;
-  }
+function zoomAt(svg, next, clientX, clientY) {
+  if (!svg.getScreenCTM() || next === zoom) return;
   const pt = svg.createSVGPoint();
-  pt.x = wheelX;
-  pt.y = wheelY;
+  pt.x = clientX;
+  pt.y = clientY;
   const here = pt.matrixTransform(svg.getScreenCTM().inverse());
-  const step = wheelMode === 1 ? 0.06 : 0.0016;
-  const next = Math.min(8, Math.max(1, zoom * Math.exp(-wheelDY * step)));
-  wheelDY = 0;
-  if (next === zoom) return;
   const { w, h } = mapSize();
   const vw = w / zoom;
   const vh = h / zoom;
@@ -162,6 +146,40 @@ function flushCam() {
   paintCam();
 }
 
+function flushCam() {
+  camFrame = 0;
+  const svg = mapSvg.value;
+  if (!svg) {
+    wheelDY = 0;
+    panDX = 0;
+    panDY = 0;
+    pinchWant = null;
+    return;
+  }
+  if (panDX || panDY) {
+    const u = unitScale(svg);
+    camX -= panDX * u.x;
+    camY -= panDY * u.y;
+    panDX = 0;
+    panDY = 0;
+    clampCam();
+    paintCam();
+  }
+  if (pinchWant != null) {
+    const next = pinchWant;
+    pinchWant = null;
+    zoomAt(svg, next, wheelX, wheelY);
+  }
+  if (!wheelDY || !svg.getScreenCTM()) {
+    wheelDY = 0;
+    return;
+  }
+  const step = wheelMode === 1 ? 0.06 : 0.0016;
+  const next = Math.min(8, Math.max(1, zoom * Math.exp(-wheelDY * step)));
+  wheelDY = 0;
+  zoomAt(svg, next, wheelX, wheelY);
+}
+
 function onMapWheel(e) {
   wheelDY += e.deltaY;
   wheelMode = e.deltaMode;
@@ -170,16 +188,55 @@ function onMapWheel(e) {
   scheduleCam();
 }
 
+function fingerSpan() {
+  const pts = [...fingers.values()];
+  if (pts.length < 2) return null;
+  const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
+  return { dist, x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+}
+
 function onMapDown(e) {
-  if (e.button !== 0) return;
-  dragMoved = false;
-  dragAt = { x: e.clientX, y: e.clientY };
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (e.currentTarget && e.currentTarget.setPointerCapture) {
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* 手指已经松开 */ }
+  }
+  const span = fingerSpan();
+  if (span) {
+    pinch = { dist: span.dist, zoom, x: span.x, y: span.y };
+    dragAt = null;
+    dragMoved = true;
+    mapDrag.value = true;
+  } else {
+    dragMoved = false;
+    dragAt = { x: e.clientX, y: e.clientY };
+  }
+  if (pointing) return;
+  pointing = true;
   window.addEventListener("pointermove", onMapMove);
   window.addEventListener("pointerup", onMapUp);
   window.addEventListener("pointercancel", onMapUp);
 }
 
 function onMapMove(e) {
+  if (!fingers.has(e.pointerId)) return;
+  if (fingers.size >= 2) e.preventDefault();
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const span = fingerSpan();
+  if (span) {
+    if (!pinch) pinch = { dist: span.dist, zoom, x: span.x, y: span.y };
+    panDX += span.x - pinch.x;
+    panDY += span.y - pinch.y;
+    pinch.x = span.x;
+    pinch.y = span.y;
+    wheelX = span.x;
+    wheelY = span.y;
+    pinchWant = Math.min(8, Math.max(1, pinch.zoom * (span.dist / pinch.dist)));
+    dragMoved = true;
+    mapDrag.value = true;
+    scheduleCam();
+    return;
+  }
   if (!dragAt) return;
   const dx = e.clientX - dragAt.x;
   const dy = e.clientY - dragAt.y;
@@ -194,12 +251,24 @@ function onMapMove(e) {
   scheduleCam();
 }
 
-function onMapUp() {
+function onMapUp(e) {
+  if (e && e.pointerId != null) fingers.delete(e.pointerId);
+  else fingers.clear();
+  if (fingers.size >= 2) return;
+  pinch = null;
+  if (fingers.size === 1) {
+    const p = [...fingers.values()][0];
+    dragAt = { x: p.x, y: p.y };
+    dragMoved = true;
+    return;
+  }
+  dragAt = null;
+  mapDrag.value = false;
+  if (!pointing) return;
+  pointing = false;
   window.removeEventListener("pointermove", onMapMove);
   window.removeEventListener("pointerup", onMapUp);
   window.removeEventListener("pointercancel", onMapUp);
-  dragAt = null;
-  mapDrag.value = false;
 }
 
 const team = computed(() => view.value.teams.find((t) => t.id === teamId.value) || null);
@@ -217,6 +286,9 @@ watch(organizer, (who) => {
 });
 watch([teamId, hitWho, hitResult, hitQ], () => {
   hitPage.value = 1;
+});
+watch(cityId, (id) => {
+  if (lookOn.value && id !== lookCity.value) lookOn.value = false;
 });
 
 const squad = computed(() => {
@@ -243,6 +315,12 @@ const members = computed(() => {
   return ids.map((id) => byId.value[id]).filter(Boolean);
 });
 
+watch(members, (rows) => {
+  const ids = new Set(rows.map((a) => a.id));
+  const next = called.value.filter((id) => ids.has(id));
+  if (next.length !== called.value.length) called.value = next;
+});
+
 const supplyCap = computed(() => (team.value ? team.value.country_id * 1000 + 101 : 0));
 const edges = computed(() => {
   const by = {};
@@ -265,8 +343,21 @@ function fill(id) {
   return PALETTE[Math.abs(Number(id) || 0) % PALETTE.length];
 }
 
-function hereOf(a) {
-  return (view.value.cities || []).find((c) => c.id === a.here_id);
+const seated = computed(() => {
+  const by = {};
+  for (const a of members.value) {
+    const id = a.here_id || 0;
+    if (!id) continue;
+    if (!by[id]) by[id] = [];
+    by[id].push(a.username || "成员");
+  }
+  return by;
+});
+
+function ringR(c, kind) {
+  const base = c.capital || c.id === 9101 ? 9 : 5.5;
+  if (kind === "seat") return base + 6;
+  return base + (seated.value[c.id] ? 12 : 6);
 }
 
 const looks = computed(() => {
@@ -278,7 +369,44 @@ const looks = computed(() => {
   return rows;
 });
 
-const shownLook = computed(() => looks.value.find((row) => row.look.city === cityId.value) || null);
+const shownLook = computed(() => {
+  const rows = looks.value.filter((row) => row.look.city === cityId.value);
+  return rows.find((row) => Number(row.look.page) === lookPage.value) || rows[0] || null;
+});
+const lookBag = computed(() => (shownLook.value && shownLook.value.look) || null);
+const lookLocal = computed(() => {
+  const look = lookBag.value;
+  return !!(look && look.page == null && (look.players || []).length > 15);
+});
+const lookRows = computed(() => {
+  const look = lookBag.value;
+  if (!look || !lookOn.value) return [];
+  const all = look.players || [];
+  if (look.page == null) return all.slice(lookPage.value * 15, lookPage.value * 15 + 15);
+  if (Number(look.page) !== lookPage.value) return [];
+  return all.slice(0, 15);
+});
+const lookPages = computed(() => {
+  const look = lookBag.value;
+  if (!look) return 0;
+  if (look.page == null) return Math.max(1, Math.ceil((look.players || []).length / 15));
+  if (look.count == null) return 0;
+  return Math.max(1, Math.ceil(Number(look.count) / 15));
+});
+const lookWaiting = computed(() => {
+  if (!lookOn.value || !city.value) return false;
+  const look = lookBag.value;
+  if (!look) return asked.value === city.value.id;
+  if (look.page == null) return false;
+  return Number(look.page) !== lookPage.value;
+});
+const lookNext = computed(() => {
+  const look = lookBag.value;
+  if (!look || lookWaiting.value) return false;
+  if (look.page == null) return (lookPage.value + 1) * 15 < (look.players || []).length;
+  if (lookPages.value) return lookPage.value + 1 < lookPages.value;
+  return !!look.full;
+});
 function sideOf(p) {
   const mine = team.value ? Number(team.value.country_id) || 0 : 0;
   const side = Number(p.country) || 0;
@@ -286,7 +414,8 @@ function sideOf(p) {
   return side === mine ? "己方" : "敌方";
 }
 const opening = computed(() => {
-  if (!city.value || shownLook.value) return "";
+  const look = lookBag.value;
+  if (!city.value || (look && !lookWaiting.value)) return "";
   const id = String(city.value.id);
   for (const a of members.value) {
     const note = a.desk_note || "";
@@ -408,23 +537,68 @@ async function setTask(state) {
   if (err.value) throw new Error(err.value);
 }
 
+function toggleCall(id) {
+  const n = Number(id);
+  called.value = called.value.includes(n)
+    ? called.value.filter((x) => x !== n)
+    : called.value.concat(n);
+}
+
 function runOn(c, op) {
   if (!team.value || busy.value) return;
   if (team.value.task !== "run") {
     err.value = team.value.task === "pause" ? "编队任务暂停着，先继续" : "先开始编队任务";
     return;
   }
+  const mine = op === "move" || op === "attack"
+    ? called.value.filter((id) => members.value.some((a) => a.id === id))
+    : [];
+  const names = members.value.filter((a) => mine.includes(a.id)).map((a) => a.username || "成员").join("、");
   if (op === "attack") {
     const owner = c.owner ? (view.value.countries.find((x) => x.id === c.owner)?.name || c.owner) : "归属未知";
-    if (!window.confirm(`攻打 ${c.name}（${owner}）？队里在线的号会一起走。敌城有人就打，空城会占领。一次最多走进 8 座城。`)) return;
+    const crowd = names ? `只让 ${names} 走` : "队里在线的号会一起走";
+    if (!window.confirm(`攻打 ${c.name}（${owner}）？${crowd}。敌城有人就打，空城会占领。一次最多走进 8 座城。`)) return;
   }
   if (op === "morale") {
     if (!window.confirm("用体力补士气？人要在本国首都或相邻城，体力要大于 70。")) return;
     send("command", { team_id: team.value.id, op: "morale", city_id: 0 });
     return;
   }
-  if (op === "open") asked.value = c.id;
-  send("command", { team_id: team.value.id, op, city_id: c.id });
+  if (op === "open") {
+    sendOpen(0);
+    return;
+  }
+  const body = { team_id: team.value.id, op, city_id: c.id };
+  if (mine.length) body.user_ids = mine;
+  send("command", body);
+}
+
+function sendOpen(page) {
+  if (!team.value || !city.value || busy.value) return;
+  if (team.value.task !== "run") {
+    err.value = team.value.task === "pause" ? "编队任务暂停着，先继续" : "先开始编队任务";
+    return;
+  }
+  lookOn.value = true;
+  lookCity.value = city.value.id;
+  lookPage.value = page;
+  asked.value = city.value.id;
+  const body = { team_id: team.value.id, op: "open", city_id: city.value.id };
+  if (page > 0) body.page = page;
+  send("command", body);
+}
+
+function turnLook(step) {
+  if (busy.value) return;
+  const next = lookPage.value + step;
+  if (next < 0) return;
+  if (lookLocal.value) {
+    if (next >= lookPages.value) return;
+    lookPage.value = next;
+    return;
+  }
+  if (step > 0 && !lookNext.value) return;
+  sendOpen(next);
 }
 
 function pick(c) {
@@ -466,7 +640,7 @@ onUnmounted(() => {
 
 <template>
   <h2>指挥测试</h2>
-  <p class="muted">编队名称默认是国战编队，可以改。创建后填写对方账号发出邀请。对方接受前是等待加入，接受后是已加入；退出或被踢出是已退出。名单上另显示在线或离线、当前所在城市，以及这个号配置的最多恢复卡。城市用保活已经记下的位置，页面每秒看一次。指挥者可以踢人。管理在这个测试页。成员要在自己的页面看到编队，需要在账号配置里勾上「参与指挥测试」。编队任务有开始、暂停和结束。结束之后队员还在，下次可以直接再开始。进行中或暂停时，已加入的号自己的攻打和日常先停，退出或任务结束后再继续。下面是这一次任务的现场战报，最近 50 条，可以按人和结果筛。重新开始、结束、重新点攻打，或者有人加入、退出、被踢，这些记录就清掉。打不过仍记在原来的战败库。有人被打回去时，没在战败库里的队员会先打这个敌人。先点一座城，再点移动、攻打或打开城市。按住地图拖动，滚轮缩放。指挥者自己会做。已加入的号才会跟着做。移动只走路。补士气只在本国首都和相邻城，体力要大于 70。攻打会走进敌方城，有人就打，空城会占领，一次最多 8 座城。打开城市在旁边列出城里的人，敌我都看，并写出城里一共有多少人。只看前 5 页，不打。</p>
+  <p class="muted">编队名称默认是国战编队，可以改。创建后填写对方账号发出邀请。对方接受前是等待加入，接受后是已加入；退出或被踢出是已退出。名单上另显示在线或离线、当前所在城市，以及这个号配置的最多恢复卡。城市用保活已经记下的位置，页面每秒看一次。指挥者可以踢人。管理在这个测试页。成员要在自己的页面看到编队，需要在账号配置里勾上「参与指挥测试」。编队任务有开始、暂停和结束。结束之后队员还在，下次可以直接再开始。进行中或暂停时，已加入的号自己的攻打和日常先停，退出或任务结束后再继续。下面是这一次任务的现场战报，最近 50 条，可以按人和结果筛。重新开始、结束、重新点攻打，或者有人加入、退出、被踢，这些记录就清掉。打不过仍记在原来的战败库。有人被打回去时，没在战败库里的队员会先打这个敌人。先点一座城，再点移动、攻打或打开城市。按住地图拖动，滚轮或双指缩放。点中的城市亮一圈，成员所在的城市也有一圈，人走到哪就跟到哪。指挥者自己会做。已加入的号才会跟着做。勾选成员再点移动或攻打，就只调动勾上的人去选中的城。不勾选仍是全队一起做。移动只走路。补士气只在本国首都和相邻城，体力要大于 70。攻打会走进敌方城，有人就打，空城会占领，一次最多 8 座城。打开城市在地图上弹出城里的人，一页 15 人，下面可以翻页。敌我都看，并写出城里一共有多少人。不打。</p>
   <p v-if="err" class="err">{{ err }}</p>
   <div class="desk-manage">
     <form class="lock-row" @submit.prevent="makeTeam()">
@@ -521,44 +695,53 @@ onUnmounted(() => {
         <line v-for="e in edges" :key="e.id" :x1="e.x1" :y1="e.y1" :x2="e.x2" :y2="e.y2" />
         <g v-for="c in view.cities" :key="c.id">
           <circle
+            v-if="seated[c.id]"
+            class="desk-ring desk-ring-seat"
+            :cx="c.x" :cy="c.y" :r="ringR(c, 'seat')">
+            <title>{{ seated[c.id].join("、") }}</title>
+          </circle>
+          <circle
+            v-if="c.id === cityId"
+            class="desk-ring desk-ring-hold"
+            :cx="c.x" :cy="c.y" :r="ringR(c, 'pick')" />
+          <circle
+            v-if="c.id === cityId"
+            class="desk-ring desk-ring-pick"
+            :cx="c.x" :cy="c.y" :r="ringR(c, 'pick')" />
+          <circle
             :cx="c.x" :cy="c.y" :r="c.capital || c.id === 9101 ? 9 : 5.5"
             :fill="fill(c.owner)"
             :stroke="c.id === cityId ? '#1a1a1a' : (canSupply(c) ? '#2f6f4e' : '#fff')"
             :stroke-width="c.id === cityId ? 2.4 : 1"
             @click="pick(c)">
-            <title>{{ c.name }} {{ c.id }}</title>
+            <title>{{ c.name }} {{ c.id }}<template v-if="seated[c.id]"> · {{ seated[c.id].join("、") }}</template></title>
           </circle>
           <text :x="c.lx || c.x + 8" :y="c.ly || c.y + 3" text-anchor="middle">{{ c.name }}</text>
         </g>
-        <g v-for="a in members" :key="'here' + a.id">
-          <circle v-if="hereOf(a)" :cx="hereOf(a).x" :cy="hereOf(a).y - 9" r="3" fill="#fff" stroke="#1a1a1a" />
-        </g>
       </svg>
       <p v-else class="muted">城市目录还没装上。</p>
-    </div>
-    <div class="desk-side">
-      <div v-if="team" class="desk-tools" role="group" aria-label="操作">
-        <button type="button" :class="{ ghost: tool !== 'move' }" @click="useTool('move')">移动</button>
-        <button type="button" :class="{ ghost: tool !== 'attack' }" @click="useTool('attack')">攻打</button>
-        <button type="button" :class="{ ghost: tool !== 'open' }" @click="useTool('open')">打开城市</button>
-        <button type="button" class="ghost" :disabled="busy" @click="useTool('morale')">补士气</button>
-      </div>
-      <p v-if="city" class="muted">选中 {{ city.name }} {{ city.id }}<template v-if="canSupply(city)">，在这里可以用体力补士气</template></p>
-      <ul v-if="lines.length" class="desk-lines">
-        <li v-for="(line, i) in lines" :key="i">{{ line }}</li>
-      </ul>
-      <div v-if="city" class="desk-look">
-        <h3>打开 {{ city.name }}</h3>
+      <div
+        v-if="lookOn && city"
+        class="desk-pop"
+        role="dialog"
+        aria-label="城里的人"
+        @pointerdown.stop
+        @wheel.stop>
+        <div class="desk-pop-head">
+          <h3>打开 {{ city.name }}</h3>
+          <button type="button" class="ghost" @click="lookOn = false">关闭</button>
+        </div>
+        <p class="muted">城里共 {{ !lookBag || lookBag.count == null ? "人数未知" : lookBag.count + " 人" }}<template v-if="lookBag && lookBag.owner_name"> · 归属 {{ lookBag.owner_name }}</template> · 这一页 {{ lookRows.length }} 人</p>
         <p v-if="opening" class="muted">{{ opening }}</p>
-        <template v-else-if="shownLook">
-          <p class="muted">城里共 {{ shownLook.look.count == null ? "人数未知" : shownLook.look.count + " 人" }}<template v-if="shownLook.look.owner_name"> · 归属 {{ shownLook.look.owner_name }}</template> · 列出 {{ (shownLook.look.players || []).length }} 人</p>
-          <p class="muted">{{ shownLook.look.note }}</p>
-          <table v-if="(shownLook.look.players || []).length">
+        <p v-else-if="lookWaiting" class="muted">正在打开第 {{ lookPage + 1 }} 页。</p>
+        <p v-else-if="lookBag" class="muted">{{ lookBag.note }}</p>
+        <div class="desk-pop-body">
+          <table v-if="lookRows.length">
             <thead>
               <tr><th>名字</th><th>阵营</th><th>UID</th><th>等级</th><th>士气</th><th>战力</th><th></th></tr>
             </thead>
             <tbody>
-              <tr v-for="p in shownLook.look.players" :key="p.uid">
+              <tr v-for="p in lookRows" :key="p.uid">
                 <td>{{ p.name || "—" }}</td>
                 <td>{{ sideOf(p) }}</td>
                 <td>{{ p.uid }}</td>
@@ -569,11 +752,34 @@ onUnmounted(() => {
               </tr>
             </tbody>
           </table>
-          <p v-else class="muted">前 5 页没有人。</p>
-        </template>
-        <p v-else-if="asked === city.id" class="muted">正在打开，名单和总人数马上出现在这里。</p>
-        <p v-else class="muted">点「打开城市」看这座城里的人，敌我都列出来，并写出总人数。只看前 5 页。</p>
+          <p v-else-if="!lookWaiting && !opening" class="muted">这一页没有人。</p>
+        </div>
+        <p class="muted pager">
+          <button type="button" class="ghost" :disabled="lookPage <= 0 || busy" @click="turnLook(-1)">上一页</button>
+          第 {{ lookPage + 1 }}<template v-if="lookPages"> / {{ lookPages }}</template> 页
+          <button type="button" class="ghost" :disabled="!lookNext || busy" @click="turnLook(1)">下一页</button>
+        </p>
       </div>
+    </div>
+    <div class="desk-side">
+      <div v-if="team && members.length" class="desk-call">
+        <p class="muted">勾选后再点移动或攻打，就只让勾上的人去选中的城。不勾选是全队一起做。</p>
+        <label v-for="a in members" :key="'call' + a.id">
+          <input type="checkbox" :checked="called.includes(a.id)" @change="toggleCall(a.id)" />
+          <span>{{ a.username }}</span>
+          <span class="muted">{{ a.id === team.organizer_id ? "指挥者 · " : "" }}{{ a.here || "城市未知" }}</span>
+        </label>
+      </div>
+      <div v-if="team" class="desk-tools" role="group" aria-label="操作">
+        <button type="button" :class="{ ghost: tool !== 'move' }" @click="useTool('move')">移动</button>
+        <button type="button" :class="{ ghost: tool !== 'attack' }" @click="useTool('attack')">攻打</button>
+        <button type="button" :class="{ ghost: tool !== 'open' }" @click="useTool('open')">打开城市</button>
+        <button type="button" class="ghost" :disabled="busy" @click="useTool('morale')">补士气</button>
+      </div>
+      <p v-if="city" class="muted">选中 {{ city.name }} {{ city.id }}<template v-if="canSupply(city)">，在这里可以用体力补士气</template></p>
+      <ul v-if="lines.length" class="desk-lines">
+        <li v-for="(line, i) in lines" :key="i">{{ line }}</li>
+      </ul>
     </div>
   </div>
   <section v-if="team" class="desk-hits" aria-label="攻打状态">
