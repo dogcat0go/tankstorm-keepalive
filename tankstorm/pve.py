@@ -42,6 +42,8 @@ TYPE_VIP = 101
 # buyrefreshTimes 从 0 变成 1，并且重开后仍是 1，不是剩余次数。
 TYPE_BUY = 4
 HARD_MAX = 400
+# 每过这么多关再空等一次。间隔秒默认 1，用来把连接让给国战。
+PAUSE_EVERY = 10
 
 
 def _send(sock, rec, opcode, fields):
@@ -426,7 +428,7 @@ def _fight_until(rec, sock, end, interval):
         daily.note_campaign_stage(cur)
         if cur > end:
             break
-        if interval > 0:
+        if interval > 0 and len(done) % PAUSE_EVERY == 0:
             _nap(interval)
     return True, f"打完 {_brief(done)}，当前第 {cur} 关"
 
@@ -548,6 +550,7 @@ def fight(rec, sock, stages, interval=1.0):
     留空：读面板，只打当前这一关。
     一个正整数：终点关。从当前关打到这一关（含）。已经过了终点就不打。
     区间或逗号名单：当前关必须在名单里，不能跳关。
+    每过 10 关按间隔空等一次，默认 1 秒。
 
     返回 (是否打完, 说明)。
     """
@@ -592,7 +595,7 @@ def fight(rec, sock, stages, interval=1.0):
         daily.note_campaign_stage(cur)
         if cur not in want:
             break
-        if interval > 0:
+        if interval > 0 and len(done) % PAUSE_EVERY == 0:
             _nap(interval)
     missed = [n for n in stages if n not in set(done) and n >= start]
     if missed:
