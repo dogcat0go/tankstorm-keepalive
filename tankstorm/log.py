@@ -13,6 +13,7 @@ import queue
 import re
 import sys
 import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 
 from .paths import user_path                      # noqa: E402
@@ -79,6 +80,45 @@ _force_utf8_console()
 atexit.register(_stop_log_listener)
 
 
+class _LoginHandler(logging.handlers.TimedRotatingFileHandler):
+    """按天切分。别的进程已经切过时，接着写现在的 login.log。
+
+    标准库发现目标备份已经在，就直接返回，文件句柄还指着被换走的那份。
+    扫描进程几天不重启，新的登录记录就一直写进旧文件，页面读当前这份就看不到。
+    """
+
+    def emit(self, record):
+        try:
+            if self.shouldRollover(record):
+                self.doRollover()
+            self._follow_current()
+            logging.FileHandler.emit(self, record)
+        except Exception:
+            self.handleError(record)
+
+    def _follow_current(self):
+        stream = self.stream
+        if stream is None:
+            return
+        try:
+            held = os.fstat(stream.fileno())
+            current = os.stat(self.baseFilename)
+        except OSError:
+            current = None
+            held = None
+        if (held is not None and current is not None
+                and held.st_ino == current.st_ino and held.st_dev == current.st_dev):
+            return
+        try:
+            stream.flush()
+            stream.close()
+        except OSError:
+            pass
+        self.stream = None
+        self.stream = self._open()
+        self.rolloverAt = self.computeRollover(int(time.time()))
+
+
 def get_login_logger() -> logging.Logger:
     """登录过程单独一份日志，按天切分。每行前缀是登录账号名称和攻打 QQ。"""
     global _login_logger
@@ -90,8 +130,7 @@ def get_login_logger() -> logging.Logger:
     path = os.path.join(LOG_DIR, "login.log")
     try:
         os.makedirs(LOG_DIR, exist_ok=True)
-        fh = logging.handlers.TimedRotatingFileHandler(
-            path, when="midnight", backupCount=14, encoding="utf-8")
+        fh = _LoginHandler(path, when="midnight", backupCount=14, encoding="utf-8")
     except OSError as exc:
         _warn_log_file(path, exc)
         _login_logger = logger
