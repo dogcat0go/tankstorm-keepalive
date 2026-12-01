@@ -773,7 +773,6 @@ def _handler(config: dict):
                 if not user.get("admin"):
                     _json(self, 403, {"error": "只有管理员能用指挥测试"})
                     return
-                from urllib.parse import parse_qs, urlparse
                 from . import desk
                 q = parse_qs(urlparse(self.path).query)
                 _json(self, 200, desk.seats((q.get("team_id") or ["0"])[0]))
