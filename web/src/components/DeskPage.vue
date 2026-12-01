@@ -46,6 +46,7 @@ let panDY = 0;
 let pinchWant = null;
 let pinch = null;
 let pointing = false;
+let mapBox = null;
 const fingers = new Map();
 
 const FLAG = {
@@ -202,18 +203,60 @@ function fingerSpan() {
   return { dist, x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
 }
 
+function holdPointers() {
+  if (!mapBox || !mapBox.setPointerCapture) return;
+  for (const id of fingers.keys()) {
+    try { mapBox.setPointerCapture(id); } catch (err) { /* 手指已经松开 */ }
+  }
+}
+
+function screenOf(m, x, y) {
+  return { x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f };
+}
+
+function cityAt(clientX, clientY) {
+  const svg = mapSvg.value;
+  const m = svg && svg.getScreenCTM && svg.getScreenCTM();
+  if (!m) return null;
+  const scale = Math.hypot(m.a, m.b) || 1;
+  let dotHit = null;
+  let dotD = Infinity;
+  let nameHit = null;
+  let nameD = Infinity;
+  for (const c of view.value.cities || []) {
+    const dot = screenOf(m, c.x, c.y);
+    const dx = clientX - dot.x;
+    const dy = clientY - dot.y;
+    const r = ((c.capital || c.id === 9101) ? 9 : 5.5) * scale + 10;
+    const dd = dx * dx + dy * dy;
+    if (dd <= r * r && dd < dotD) {
+      dotD = dd;
+      dotHit = c;
+    }
+    const lab = screenOf(m, c.lx ?? c.x, c.ly ?? c.y);
+    const half = String(c.name || "").length * 6 + 8;
+    if (Math.abs(clientX - lab.x) <= half && clientY >= lab.y - 14 && clientY <= lab.y + 6) {
+      const nd = (clientX - lab.x) ** 2 + (clientY - (lab.y - 6)) ** 2;
+      if (nd < nameD) {
+        nameD = nd;
+        nameHit = c;
+      }
+    }
+  }
+  return dotHit || nameHit;
+}
+
 function onMapDown(e) {
   if (e.pointerType === "mouse" && e.button !== 0) return;
   fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (e.currentTarget && e.currentTarget.setPointerCapture) {
-    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* 手指已经松开 */ }
-  }
+  mapBox = e.currentTarget;
   const span = fingerSpan();
   if (span) {
     pinch = { dist: span.dist, zoom, x: span.x, y: span.y };
     dragAt = null;
     dragMoved = true;
     mapDrag.value = true;
+    holdPointers();
   } else {
     dragMoved = false;
     dragAt = { x: e.clientX, y: e.clientY };
@@ -239,6 +282,7 @@ function onMapMove(e) {
     wheelX = span.x;
     wheelY = span.y;
     pinchWant = Math.min(8, Math.max(1, pinch.zoom * (span.dist / pinch.dist)));
+    if (!dragMoved) holdPointers();
     dragMoved = true;
     mapDrag.value = true;
     scheduleCam();
@@ -251,6 +295,7 @@ function onMapMove(e) {
     if (dx * dx + dy * dy <= 9) return;
     dragMoved = true;
     mapDrag.value = true;
+    holdPointers();
   }
   panDX += dx;
   panDY += dy;
@@ -269,6 +314,9 @@ function onMapUp(e) {
     dragMoved = true;
     return;
   }
+  const tap = e && e.type === "pointerup" && !dragMoved;
+  const x = e && e.clientX;
+  const y = e && e.clientY;
   dragAt = null;
   mapDrag.value = false;
   if (!pointing) return;
@@ -276,6 +324,9 @@ function onMapUp(e) {
   window.removeEventListener("pointermove", onMapMove);
   window.removeEventListener("pointerup", onMapUp);
   window.removeEventListener("pointercancel", onMapUp);
+  if (!tap) return;
+  const found = cityAt(x, y);
+  if (found) pick(found);
 }
 
 const team = computed(() => view.value.teams.find((t) => t.id === teamId.value) || null);
@@ -708,8 +759,7 @@ onUnmounted(() => {
             :cx="c.x" :cy="c.y" :r="c.capital || c.id === 9101 ? 9 : 5.5"
             :fill="fill(c.owner)"
             :stroke="c.id === cityId ? '#1a1a1a' : (canSupply(c) ? '#2f6f4e' : '#fff')"
-            :stroke-width="c.id === cityId ? 2.4 : 1"
-            @click="pick(c)">
+            :stroke-width="c.id === cityId ? 2.4 : 1">
             <title>{{ c.name }} {{ c.id }}<template v-if="seated[c.id]"> · {{ seated[c.id].join("、") }}</template></title>
           </circle>
           <text :x="c.lx || c.x + 8" :y="c.ly || c.y + 3" text-anchor="middle">{{ c.name }}</text>

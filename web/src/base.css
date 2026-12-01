@@ -460,7 +460,7 @@ img.scan-qr { width: 280px; }
   100% { transform: scale(1.45); opacity: 0; }
 }
 .desk-map line { stroke: #c3b8a4; stroke-width: 1; pointer-events: none; }
-.desk-map text { font-size: 11px; fill: #3a342c; pointer-events: none; }
+.desk-map text { font-size: 11px; fill: #3a342c; cursor: pointer; }
 .desk-side { display: flex; flex-direction: column; gap: 10px; }
 .desk-pop { position: absolute; z-index: 2; left: 12px; right: 12px; top: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 8px; background: #fff; border: 1px solid #d9d1c3; border-radius: 8px; padding: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .12); cursor: auto; touch-action: auto; user-select: text; }
 .desk-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
