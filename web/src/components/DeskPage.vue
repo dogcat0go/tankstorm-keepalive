@@ -14,6 +14,8 @@ const hitWho = ref("");
 const hitResult = ref("");
 const hitQ = ref("");
 const teamId = ref(0);
+const supplyDraft = ref({});
+const supplyBusy = ref(0);
 const actOn = ref(false);
 const asked = ref(0);
 const cityId = ref(0);
@@ -407,6 +409,24 @@ watch(members, (rows) => {
   const ids = new Set(rows.map((a) => a.id));
   const next = called.value.filter((id) => ids.has(id));
   if (next.length !== called.value.length) called.value = next;
+  const drafts = {};
+  let changed = false;
+  for (const id of Object.keys(supplyDraft.value)) {
+    if (!ids.has(Number(id))) {
+      changed = true;
+      continue;
+    }
+    drafts[id] = supplyDraft.value[id];
+  }
+  for (const a of rows) {
+    if (drafts[a.id]) continue;
+    drafts[a.id] = {
+      cards: String(a.card_max ?? 100),
+      away: String(a.away_morale ?? 100),
+    };
+    changed = true;
+  }
+  if (changed) supplyDraft.value = drafts;
 });
 
 const supplyCap = computed(() => (team.value ? team.value.country_id * 1000 + 101 : 0));
@@ -596,6 +616,41 @@ async function send(action, extra) {
   }
 }
 
+async function saveSupply(a) {
+  if (!team.value || supplyBusy.value) return;
+  const draft = supplyDraft.value[a.id];
+  if (!draft) return;
+  supplyBusy.value = a.id;
+  err.value = "";
+  try {
+    const data = await api("/api/admin/desk", {
+      action: "supply",
+      team_id: team.value.id,
+      user_id: a.id,
+      cards: draft.cards,
+      away_morale: draft.away,
+    });
+    const raw = { ...data };
+    delete raw.lines;
+    view.value = raw;
+    deskRaw = JSON.stringify(raw);
+    const next = (raw.accounts || []).find((x) => x.id === a.id);
+    if (next) {
+      supplyDraft.value = {
+        ...supplyDraft.value,
+        [a.id]: {
+          cards: String(next.card_max ?? draft.cards),
+          away: String(next.away_morale ?? draft.away),
+        },
+      };
+    }
+  } catch (e) {
+    err.value = e.message;
+  } finally {
+    supplyBusy.value = 0;
+  }
+}
+
 async function makeTeam() {
   await send("team", {
     organizer_id: Number(organizerId.value),
@@ -743,7 +798,7 @@ onUnmounted(() => {
 
 <template>
   <h2>指挥测试</h2>
-  <p class="muted">编队名称默认是国战编队，可以改。创建后填写对方账号发出邀请。对方接受前是等待加入，接受后是已加入；退出或被踢出是已退出。名单上另显示在线或离线、当前所在城市，以及这个号配置的最多恢复卡。城市用保活已经记下的位置，页面每秒看一次。指挥者可以踢人。管理在这个测试页。成员要在自己的页面看到编队，需要在账号配置里勾上「参与指挥测试」。编队任务有开始、暂停和结束。结束之后队员还在，下次可以直接再开始。进行中或暂停时，已加入的号自己的攻打和日常先停，退出或任务结束后再继续。下面是这一次任务的现场战报，最近 50 条，可以按人和结果筛。重新开始、重新点攻打，或者有人加入、退出、被踢，这些记录就清掉。结束之后战报还留着。打不过仍记在原来的战败库。有人被打回去时，没在战败库里的队员会先打这个敌人。点地图上的城，弹出移动、攻打或打开。按住地图拖动，滚轮或双指缩放。点中的城市亮一圈，成员所在的城市也有一圈，人走到哪就跟到哪。指挥者自己会做。已加入的号才会跟着做。右边勾选成员，勾了就只调动勾上的人，不勾是全队一起做。移动只走路。补士气只在本国首都和相邻城，体力要大于 70。攻打会走进敌方城，有人就打，空城会占领，一次最多 8 座城。打开城市在地图上弹出城里的人，一页 15 人，下面可以翻页。敌我都看，并写出城里一共有多少人，打开本身不打，指挥编队还没开启也能打开。攻打或清城如果还没开启，会先问要不要开启。关闭左边可以清城，按各号自己的清城配置打整座城。</p>
+  <p class="muted">编队名称默认是国战编队，可以改。创建后填写对方账号发出邀请。对方接受前是等待加入，接受后是已加入；退出或被踢出是已退出。名单上另显示在线或离线、当前所在城市，以及这个号配置的最多恢复卡。城市用保活已经记下的位置，页面每秒看一次。指挥者可以踢人。管理在这个测试页。成员要在自己的页面看到编队，需要在账号配置里勾上「参与指挥测试」。编队任务有开始、暂停和结束。结束之后队员还在，下次可以直接再开始。进行中或暂停时，已加入的号自己的攻打和日常先停，退出或任务结束后再继续。下面是这一次任务的现场战报，最近 50 条，可以按人和结果筛。重新开始、重新点攻打，或者有人加入、退出、被踢，这些记录就清掉。结束之后战报还留着。打不过仍记在原来的战败库。有人被打回去时，没在战败库里的队员会先打这个敌人。点地图上的城，弹出移动、攻打或打开。按住地图拖动，滚轮或双指缩放。点中的城市亮一圈，成员所在的城市也有一圈，人走到哪就跟到哪。指挥者自己会做。已加入的号才会跟着做。右边勾选成员，勾了就只调动勾上的人，不勾是全队一起做。移动只走路。补士气只在本国首都和相邻城，体力要大于 70。攻打会走进敌方城，有人就打，空城会占领，一次最多 8 座城。打开城市在地图上弹出城里的人，一页 15 人，下面可以翻页。敌我都看，并写出城里一共有多少人，打开本身不打，指挥编队还没开启也能打开。攻打或清城如果还没开启，会先问要不要开启。关闭左边可以清城，按各号自己的清城配置打整座城。右边已加入的队员可以改这个号自己的清城恢复卡上限，以及城外士气低于多少时开一张恢复卡。</p>
   <p v-if="err" class="err">{{ err }}</p>
   <div class="desk-manage">
     <form class="lock-row" @submit.prevent="makeTeam()">
@@ -889,13 +944,25 @@ onUnmounted(() => {
     <div class="desk-side">
       <div v-if="team && members.length" class="desk-call">
         <p class="muted">勾选就只调动勾上的人。不勾选是全队一起做。点地图上的城，再选移动、攻打或打开。还没开启指挥编队也可以打开。攻打和清城会先问要不要开启。</p>
-        <label v-for="a in members" :key="'call' + a.id" class="desk-member">
-          <input type="checkbox" :checked="called.includes(a.id)" @change="toggleCall(a.id)" />
-          <span class="desk-member-main">
-            <span class="who">{{ a.username }}</span>
-            <span class="muted">{{ a.id === team.organizer_id ? "指挥者 · " : "" }}{{ a.here || "城市未知" }}</span>
-          </span>
-        </label>
+        <p class="muted">清城卡是这个号最多用几张恢复卡，清城按这个数打。士气低于这个数，且人不在本国首都和相邻城时，订单一开始会开一张恢复卡。填 0 不补。不是高级或高级pro时，战斗里仍按 100。</p>
+        <div v-for="a in members" :key="'call' + a.id" class="desk-member">
+          <label class="desk-member-pick">
+            <input type="checkbox" :checked="called.includes(a.id)" @change="toggleCall(a.id)" />
+            <span class="desk-member-main">
+              <span class="who">{{ a.username }}</span>
+              <span class="muted">{{ a.id === team.organizer_id ? "指挥者 · " : "" }}{{ a.here || "城市未知" }}</span>
+            </span>
+          </label>
+          <form v-if="supplyDraft[a.id]" class="desk-supply" @submit.prevent="saveSupply(a)">
+            <label>清城卡
+              <input v-model="supplyDraft[a.id].cards" class="mins" inputmode="numeric" autocomplete="off" required />
+            </label>
+            <label>士气低于
+              <input v-model="supplyDraft[a.id].away" class="mins" inputmode="numeric" autocomplete="off" required />
+            </label>
+            <button type="submit" class="ghost" :disabled="supplyBusy === a.id">保存</button>
+          </form>
+        </div>
       </div>
       <ul v-if="lines.length" class="desk-lines">
         <li v-for="(line, i) in lines" :key="i">{{ line }}</li>

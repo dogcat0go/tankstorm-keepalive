@@ -2230,6 +2230,22 @@ def set_attack_cards(user_id: int, cards) -> str:
     return ""
 
 
+def set_away_morale(user_id: int, value) -> str:
+    """城外士气低于这个数就开一张恢复卡。0 表示不补。成功返回空字符串。"""
+    n, why = _parse_away_morale(value)
+    if why:
+        return why
+    conn = connect()
+    try:
+        conn.execute(
+            "UPDATE app_user SET away_morale=? WHERE id=?",
+            (n, int(user_id)))
+        conn.commit()
+    finally:
+        conn.close()
+    return ""
+
+
 def set_attack_hold(user_id: int, minutes) -> str:
     """挂机保活分钟。0 表示打完就断开。成功返回空字符串。"""
     try:
