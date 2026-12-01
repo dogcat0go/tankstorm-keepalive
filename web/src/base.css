@@ -474,7 +474,7 @@ img.scan-qr { width: 280px; }
 .desk-call label.desk-member input[type="checkbox"] { width: auto; min-width: 0; margin: 3px 0 0; padding: 0; border: 0; background: transparent; }
 .desk-member-main { display: flex; flex-direction: column; gap: 0; min-width: 0; line-height: 1.35; }
 .desk-member-main .who { font-weight: 600; color: #1a1a1a; }
-.desk-city select { width: 100%; }
+.desk-act { position: absolute; z-index: 2; left: 12px; right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 8px; background: #fff; border: 1px solid #d9d1c3; border-radius: 8px; padding: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .12); cursor: auto; touch-action: auto; }
 .desk-tools { display: flex; flex-wrap: wrap; gap: 6px; }
 .desk-tools button { margin: 0; }
 .desk-lines { margin: 0; padding-left: 18px; }
