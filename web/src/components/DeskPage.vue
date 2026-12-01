@@ -48,7 +48,15 @@ let pinch = null;
 let pointing = false;
 const fingers = new Map();
 
-const PALETTE = ["#c45c26", "#2f6f4e", "#3d5a80", "#8c3a4b", "#6b5b2a", "#3f6f8c", "#7a4e2d", "#4d5d3a", "#6a4c7a", "#8a5a2b", "#2c6e6a", "#7d3b3b", "#4a6741", "#5c4a32", "#345e7d", "#6e4b3a"];
+const FLAG = {
+  1: "#009246", // 意大利，旗面的绿
+  2: "#E39A12", // 美国，橙黄
+  3: "#6C3082", // 英国，紫
+  4: "#DD0000", // 德国，旗面的红
+  5: "#8B5A2B", // 苏联，棕
+  6: "#0055A4", // 法国，旗面的蓝
+  21: "#2C2620", // 黑暗联盟
+};
 
 async function api(path, body) {
   const r = await fetch(path, {
@@ -339,7 +347,7 @@ function canSupply(c) {
 }
 
 function fill(id) {
-  return PALETTE[Math.abs(Number(id) || 0) % PALETTE.length];
+  return FLAG[Math.abs(Number(id) || 0)] || "#A89880";
 }
 
 const seated = computed(() => {
