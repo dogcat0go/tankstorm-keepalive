@@ -31,6 +31,9 @@ let seatTimer = 0;
 let seatBusy = false;
 let dragMoved = false;
 let dragAt = null;
+let pressAt = null;
+let pressCity = null;
+let shieldClick = false;
 let camSet = false;
 let deskRaw = "";
 let zoom = 1;
@@ -46,6 +49,7 @@ let panDY = 0;
 let pinchWant = null;
 let pinch = null;
 let pointing = false;
+let mapBox = null;
 const fingers = new Map();
 
 const FLAG = {
@@ -202,21 +206,79 @@ function fingerSpan() {
   return { dist, x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
 }
 
+function holdPointers() {
+  if (!mapBox || !mapBox.setPointerCapture) return;
+  for (const id of fingers.keys()) {
+    try { mapBox.setPointerCapture(id); } catch (err) { /* 手指已经松开 */ }
+  }
+}
+
+function screenOf(m, x, y) {
+  return { x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f };
+}
+
+function cityAt(clientX, clientY) {
+  const svg = mapSvg.value;
+  const m = svg && svg.getScreenCTM && svg.getScreenCTM();
+  if (!m) return null;
+  const scale = Math.hypot(m.a, m.b) || 1;
+  let dotHit = null;
+  let dotD = Infinity;
+  let nameHit = null;
+  let nameD = Infinity;
+  for (const c of view.value.cities || []) {
+    const dot = screenOf(m, c.x, c.y);
+    const dx = clientX - dot.x;
+    const dy = clientY - dot.y;
+    const r = Math.max(28, ((c.capital || c.id === 9101) ? 9 : 5.5) * scale + 18);
+    const dd = dx * dx + dy * dy;
+    if (dd <= r * r && dd < dotD) {
+      dotD = dd;
+      dotHit = c;
+    }
+    const lab = screenOf(m, c.lx ?? c.x, c.ly ?? c.y);
+    const half = Math.max(28, String(c.name || "").length * 8);
+    if (Math.abs(clientX - lab.x) <= half && clientY >= lab.y - 24 && clientY <= lab.y + 12) {
+      const nd = (clientX - lab.x) ** 2 + (clientY - (lab.y - 6)) ** 2;
+      if (nd < nameD) {
+        nameD = nd;
+        nameHit = c;
+      }
+    }
+  }
+  return dotHit || nameHit;
+}
+
+function cityUnder(x, y) {
+  const el = document.elementFromPoint(x, y);
+  const node = el && el.closest ? el.closest("[data-city]") : null;
+  if (node) {
+    const id = Number(node.getAttribute("data-city"));
+    const found = (view.value.cities || []).find((c) => c.id === id);
+    if (found) return found;
+  }
+  return cityAt(x, y);
+}
+
 function onMapDown(e) {
   if (e.pointerType === "mouse" && e.button !== 0) return;
+  if (e.pointerType !== "mouse" && e.cancelable) e.preventDefault();
   fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (e.currentTarget && e.currentTarget.setPointerCapture) {
-    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* 手指已经松开 */ }
-  }
+  mapBox = e.currentTarget;
   const span = fingerSpan();
   if (span) {
     pinch = { dist: span.dist, zoom, x: span.x, y: span.y };
     dragAt = null;
+    pressAt = null;
+    pressCity = null;
     dragMoved = true;
     mapDrag.value = true;
+    holdPointers();
   } else {
     dragMoved = false;
     dragAt = { x: e.clientX, y: e.clientY };
+    pressAt = { x: e.clientX, y: e.clientY };
+    pressCity = cityUnder(e.clientX, e.clientY);
   }
   if (pointing) return;
   pointing = true;
@@ -239,6 +301,7 @@ function onMapMove(e) {
     wheelX = span.x;
     wheelY = span.y;
     pinchWant = Math.min(8, Math.max(1, pinch.zoom * (span.dist / pinch.dist)));
+    if (!dragMoved) holdPointers();
     dragMoved = true;
     mapDrag.value = true;
     scheduleCam();
@@ -247,10 +310,15 @@ function onMapMove(e) {
   if (!dragAt) return;
   const dx = e.clientX - dragAt.x;
   const dy = e.clientY - dragAt.y;
+  const slop = pressCity ? 64 : 24;
   if (!dragMoved) {
-    if (dx * dx + dy * dy <= 9) return;
+    if (dx * dx + dy * dy <= slop * slop) return;
     dragMoved = true;
     mapDrag.value = true;
+    holdPointers();
+    if (e.cancelable) e.preventDefault();
+    dragAt = { x: e.clientX, y: e.clientY };
+    return;
   }
   panDX += dx;
   panDY += dy;
@@ -269,6 +337,16 @@ function onMapUp(e) {
     dragMoved = true;
     return;
   }
+  const start = pressAt;
+  const aimed = pressCity;
+  const x = e && e.clientX;
+  const y = e && e.clientY;
+  const hasUp = !!(e && (x || y));
+  const slop = aimed ? 64 : 24;
+  const tap = !!(e && e.type === "pointerup" && start && !dragMoved
+    && (!hasUp || Math.hypot(x - start.x, y - start.y) <= slop));
+  pressAt = null;
+  pressCity = null;
   dragAt = null;
   mapDrag.value = false;
   if (!pointing) return;
@@ -276,6 +354,9 @@ function onMapUp(e) {
   window.removeEventListener("pointermove", onMapMove);
   window.removeEventListener("pointerup", onMapUp);
   window.removeEventListener("pointercancel", onMapUp);
+  if (!tap) return;
+  const found = aimed || (hasUp && cityUnder(x, y)) || cityUnder(start.x, start.y);
+  if (found) pick(found);
 }
 
 const team = computed(() => view.value.teams.find((t) => t.id === teamId.value) || null);
@@ -557,7 +638,7 @@ function runOn(c, op) {
     err.value = team.value.task === "pause" ? "编队任务暂停着，先继续" : "先开始编队任务";
     return;
   }
-  const mine = op === "move" || op === "attack"
+  const mine = op === "move" || op === "attack" || op === "clear"
     ? called.value.filter((id) => members.value.some((a) => a.id === id))
     : [];
   const names = members.value.filter((a) => mine.includes(a.id)).map((a) => a.username || "成员").join("、");
@@ -565,6 +646,10 @@ function runOn(c, op) {
     const owner = c.owner ? (view.value.countries.find((x) => x.id === c.owner)?.name || c.owner) : "归属未知";
     const crowd = names ? `只让 ${names} 走` : "队里在线的号会一起走";
     if (!window.confirm(`攻打 ${c.name}（${owner}）？${crowd}。敌城有人就打，空城会占领。一次最多走进 8 座城。`)) return;
+  }
+  if (op === "clear") {
+    const crowd = names ? `只给 ${names} 排` : "队里已加入的号都会排";
+    if (!window.confirm(`清城 ${c.name}？${crowd}。留空 UID，按各号自己的清城页数和恢复卡打整座城。`)) return;
   }
   if (op === "morale") {
     if (!window.confirm("用体力补士气？人要在本国首都或相邻城，体力要大于 70。")) return;
@@ -609,10 +694,22 @@ function turnLook(step) {
 }
 
 function pick(c) {
-  if (dragMoved) return;
   cityId.value = c.id;
   actOn.value = true;
   err.value = "";
+  shieldClick = true;
+  setTimeout(() => { shieldClick = false; }, 0);
+}
+
+function keepOpen(e) {
+  if (!shieldClick) return;
+  e.preventDefault();
+  e.stopPropagation();
+}
+
+function pickCity(c) {
+  if (dragMoved || !c) return;
+  pick(c);
 }
 
 function useTool(op) {
@@ -636,7 +733,7 @@ onUnmounted(() => {
 
 <template>
   <h2>指挥测试</h2>
-  <p class="muted">编队名称默认是国战编队，可以改。创建后填写对方账号发出邀请。对方接受前是等待加入，接受后是已加入；退出或被踢出是已退出。名单上另显示在线或离线、当前所在城市，以及这个号配置的最多恢复卡。城市用保活已经记下的位置，页面每秒看一次。指挥者可以踢人。管理在这个测试页。成员要在自己的页面看到编队，需要在账号配置里勾上「参与指挥测试」。编队任务有开始、暂停和结束。结束之后队员还在，下次可以直接再开始。进行中或暂停时，已加入的号自己的攻打和日常先停，退出或任务结束后再继续。下面是这一次任务的现场战报，最近 50 条，可以按人和结果筛。重新开始、结束、重新点攻打，或者有人加入、退出、被踢，这些记录就清掉。打不过仍记在原来的战败库。有人被打回去时，没在战败库里的队员会先打这个敌人。点地图上的城，弹出移动、攻打或打开。按住地图拖动，滚轮或双指缩放。点中的城市亮一圈，成员所在的城市也有一圈，人走到哪就跟到哪。指挥者自己会做。已加入的号才会跟着做。右边勾选成员，勾了就只调动勾上的人，不勾是全队一起做。移动只走路。补士气只在本国首都和相邻城，体力要大于 70。攻打会走进敌方城，有人就打，空城会占领，一次最多 8 座城。打开城市在地图上弹出城里的人，一页 15 人，下面可以翻页。敌我都看，并写出城里一共有多少人。不打。</p>
+  <p class="muted">编队名称默认是国战编队，可以改。创建后填写对方账号发出邀请。对方接受前是等待加入，接受后是已加入；退出或被踢出是已退出。名单上另显示在线或离线、当前所在城市，以及这个号配置的最多恢复卡。城市用保活已经记下的位置，页面每秒看一次。指挥者可以踢人。管理在这个测试页。成员要在自己的页面看到编队，需要在账号配置里勾上「参与指挥测试」。编队任务有开始、暂停和结束。结束之后队员还在，下次可以直接再开始。进行中或暂停时，已加入的号自己的攻打和日常先停，退出或任务结束后再继续。下面是这一次任务的现场战报，最近 50 条，可以按人和结果筛。重新开始、结束、重新点攻打，或者有人加入、退出、被踢，这些记录就清掉。打不过仍记在原来的战败库。有人被打回去时，没在战败库里的队员会先打这个敌人。点地图上的城，弹出移动、攻打或打开。按住地图拖动，滚轮或双指缩放。点中的城市亮一圈，成员所在的城市也有一圈，人走到哪就跟到哪。指挥者自己会做。已加入的号才会跟着做。右边勾选成员，勾了就只调动勾上的人，不勾是全队一起做。移动只走路。补士气只在本国首都和相邻城，体力要大于 70。攻打会走进敌方城，有人就打，空城会占领，一次最多 8 座城。打开城市在地图上弹出城里的人，一页 15 人，下面可以翻页。敌我都看，并写出城里一共有多少人，打开本身不打。关闭左边可以清城，按各号自己的清城配置打整座城。</p>
   <p v-if="err" class="err">{{ err }}</p>
   <div class="desk-manage">
     <form class="lock-row" @submit.prevent="makeTeam()">
@@ -689,7 +786,7 @@ onUnmounted(() => {
       @pointerdown="onMapDown">
       <svg v-if="view.cities.length" ref="mapSvg" role="img" aria-label="城市地图">
         <line v-for="e in edges" :key="e.id" :x1="e.x1" :y1="e.y1" :x2="e.x2" :y2="e.y2" />
-        <g v-for="c in view.cities" :key="c.id">
+        <g v-for="c in view.cities" :key="c.id" :data-city="c.id" @click="pickCity(c)">
           <circle
             v-if="seated[c.id]"
             class="desk-ring desk-ring-seat"
@@ -708,8 +805,7 @@ onUnmounted(() => {
             :cx="c.x" :cy="c.y" :r="c.capital || c.id === 9101 ? 9 : 5.5"
             :fill="fill(c.owner)"
             :stroke="c.id === cityId ? '#1a1a1a' : (canSupply(c) ? '#2f6f4e' : '#fff')"
-            :stroke-width="c.id === cityId ? 2.4 : 1"
-            @click="pick(c)">
+            :stroke-width="c.id === cityId ? 2.4 : 1">
             <title>{{ c.name }} {{ c.id }}<template v-if="seated[c.id]"> · {{ seated[c.id].join("、") }}</template></title>
           </circle>
           <text :x="c.lx || c.x + 8" :y="c.ly || c.y + 3" text-anchor="middle">{{ c.name }}</text>
@@ -722,6 +818,7 @@ onUnmounted(() => {
         role="dialog"
         :aria-label="city.name + ' 的操作'"
         @pointerdown.stop
+        @click.capture="keepOpen"
         @wheel.stop>
         <div class="desk-pop-head">
           <h3>{{ city.name }} {{ city.id }}</h3>
@@ -744,7 +841,10 @@ onUnmounted(() => {
         @wheel.stop>
         <div class="desk-pop-head">
           <h3>打开 {{ city.name }}</h3>
-          <button type="button" class="ghost" @click="lookOn = false">关闭</button>
+          <div class="desk-pop-actions">
+            <button type="button" :disabled="busy" @click="runOn(city, 'clear')">清城</button>
+            <button type="button" class="ghost" @click="lookOn = false">关闭</button>
+          </div>
         </div>
         <p class="muted">城里共 {{ !lookBag || lookBag.count == null ? "人数未知" : lookBag.count + " 人" }}<template v-if="lookBag && lookBag.owner_name"> · 归属 {{ lookBag.owner_name }}</template> · 这一页 {{ lookRows.length }} 人</p>
         <p v-if="opening" class="muted">{{ opening }}</p>

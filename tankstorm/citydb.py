@@ -5011,7 +5011,7 @@ def restore_attack_move(city_id: int) -> None:
     mark_attack_resume(user_id)
 
 
-_DESK_OPS = ("move", "morale", "open", "attack")
+_DESK_OPS = ("move", "morale", "open", "attack", "clear")
 
 
 def _parse_desk(raw) -> tuple:
@@ -5151,7 +5151,7 @@ def request_desk(user_id: int, op: str, city_id=0, page=0) -> str:
         return "攻打没在跑，不能操作"
     if status.get("paused"):
         return "攻打暂停着，先点继续"
-    verb = {"move": "移动到", "attack": "攻打", "open": "打开", "morale": "补士气"}[op]
+    verb = {"move": "移动到", "attack": "攻打", "open": "打开", "morale": "补士气", "clear": "清城"}[op]
     where = verb if op == "morale" else f"{verb} {cid} {label}".strip()
     if op == "open" and page > 0:
         where = f"{where} 第 {page + 1} 页"
@@ -8473,6 +8473,47 @@ def claim_attack_order(city_id=None, auto_only=False):
                     "cards": None if row[6] is None else int(row[6]),
                     "kind": str(row[7] or ""), "user_id": owner,
                     "beats": 0 if beats is None else int(beats)}
+    finally:
+        conn.close()
+
+
+def claim_named_order(user_id: int, city_id: int, uid: str = "") -> dict:
+    """领这个账号这座城、这个 UID 的一条排队订单。编队任务里也能领。没领到返回空。"""
+    user_id = int(user_id or 0)
+    try:
+        city_id = int(city_id or 0)
+    except (TypeError, ValueError):
+        return {}
+    uid = str(uid or "").strip()
+    if user_id <= 0 or city_id <= 0 or not attack_tier(user_tier(user_id)):
+        return {}
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        now = now_ts()
+        row = conn.execute(
+            "SELECT id, city_id, IFNULL(uid,''), IFNULL(auto,0), card_max, "
+            "IFNULL(kind,''), user_id, beats FROM atk_order "
+            "WHERE user_id=? AND city_id=? AND IFNULL(uid,'')=? AND status='pending' "
+            "ORDER BY id DESC LIMIT 1",
+            (user_id, city_id, uid)).fetchone()
+        if not row:
+            conn.commit()
+            return {}
+        cur = conn.execute(
+            "UPDATE atk_order SET status='running', updated_at=? "
+            "WHERE id=? AND status='pending'",
+            (now, row[0]))
+        conn.commit()
+        if cur.rowcount != 1:
+            return {}
+        beats = row[7]
+        return {
+            "id": row[0], "city_id": row[1], "uid": row[2], "auto": bool(row[3]),
+            "cards": None if row[4] is None else int(row[4]),
+            "kind": str(row[5] or ""), "user_id": int(row[6]),
+            "beats": 0 if beats is None else int(beats),
+        }
     finally:
         conn.close()
 

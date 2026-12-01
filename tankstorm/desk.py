@@ -25,6 +25,7 @@ _OPS = {
     "morale": "补士气",
     "open": "打开城市",
     "attack": "攻打",
+    "clear": "清城",
 }
 _ATTACK_STEPS = 8
 _TEAM_NAME = "国战编队"
@@ -540,11 +541,11 @@ def order(team_id, op, city_id, user_ids=None, page=0) -> tuple:
         return "先开始编队任务", []
     if op != "morale" and city_id <= 0:
         return "要选一座城", []
-    if op == "attack":
+    if op in ("attack", "clear"):
         owner = int((citydb.city_map().get(city_id) or {}).get("owner") or 0)
         if owner == int(team["country_id"]):
             return "这是己方城市", []
-        if picked is None:
+        if op == "attack" and picked is None:
             citydb.clear_team_hits(team_id)
     members = _member_rows(team_id)
     if not members:
@@ -661,6 +662,33 @@ def _run_attack(rec, sock, config, beater, city, country_war):
     _note_here(out)
 
 
+def _run_clear(rec, sock, config, beater, city):
+    user_id = citydb.attack_context_user()
+    label = _label(city)
+    if not citydb.attack_tier(citydb.user_tier(user_id)):
+        citydb.note_desk_text("清城需要中级或高级订阅")
+        return
+    conn = citydb.connect(readonly=True)
+    try:
+        row = conn.execute(
+            "SELECT IFNULL(card_max,100) FROM app_user WHERE id=?",
+            (int(user_id),)).fetchone()
+    finally:
+        conn.close()
+    cards = int(row[0]) if row and row[0] is not None else 100
+    why = citydb.add_attack_order(user_id, city, "", cards=cards)
+    if why:
+        citydb.note_desk_text(f"清城 {label} 没排上：{why}")
+        return
+    job = citydb.claim_named_order(user_id, city, "")
+    if not job:
+        citydb.note_desk_text(f"{label} 的清城还在打")
+        return
+    citydb.note_desk_text(f"正在清城 {label}")
+    from . import socket_keepalive
+    socket_keepalive._fight_claimed(rec, sock, config, beater, job)
+
+
 def _open_city(rec, sock, config, city, country_war, page=0):
     try:
         page = max(0, int(page or 0))
@@ -743,6 +771,8 @@ def run_command(rec, sock, config, beater, op: str, city: int, page: int = 0) ->
             _open_city(rec, sock, config, city, country_war, page)
         elif op == "attack":
             _run_attack(rec, sock, config, beater, city, country_war)
+        elif op == "clear":
+            _run_clear(rec, sock, config, beater, city)
     finally:
         citydb.note_desk_driving(False)
 

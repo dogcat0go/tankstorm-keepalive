@@ -2793,7 +2793,7 @@ def _run_requested_move(rec, sock, config, beater) -> bool:
 
 
 def _run_desk_command(rec, sock, config, beater) -> bool:
-    """管理页指挥测试排下来的移动、补士气、打开城市或攻打。"""
+    """管理页指挥测试排下来的移动、补士气、打开城市、攻打或清城。"""
     from . import citydb, desk
 
     op, city, page = citydb.take_desk()
