@@ -102,39 +102,45 @@ def send_qq(api: str, token: str, target: str, text: str, message=None) -> bool:
     api 是机器人的 HTTP 根，例如 http://127.0.0.1:3000。
     target 是私聊 QQ 号；群消息写成 g:群号。
     message 给定时原样作为 OneBot 的 message 字段，用来带图片。
+    QQ 号按字符串送。NapCat 把 user_id 校验成字符串，传数字会直接 400，取票却仍成功。
     """
     api = (api or "").strip().rstrip("/")
     target = (target or "").strip()
     if not api or not target:
         return False
     group = target.startswith("g:")
-    tid = target[2:] if group else target
+    tid = (target[2:] if group else target).strip()
     path = "/send_group_msg" if group else "/send_private_msg"
     key = "group_id" if group else "user_id"
-    try:
-        ident = int(tid)
-    except ValueError:
-        ident = tid
     headers = {}
     if (token or "").strip():
         headers["Authorization"] = "Bearer " + token.strip()
-    try:
-        r = requests.post(
-            api + path,
-            json={key: ident, "message": text if message is None else message},
-            headers=headers, timeout=10)
-        data = r.json()
-        if data.get("status") == "ok" or data.get("retcode") == 0:
-            log.info("QQ 机器人推送成功")
+    body = {key: tid, "message": text if message is None else message}
+    woke = False
+    while True:
+        try:
+            r = requests.post(api + path, json=body, headers=headers, timeout=10)
+            data = r.json()
+        except requests.ConnectionError:
+            if not woke:
+                from .napcat_up import wake_http
+                note = wake_http(api)
+                woke = True
+                if str(note or "").startswith("已启动"):
+                    continue
+            else:
+                note = ""
+            log.warning("QQ 机器人发给 %s 失败 %s。%s", target, _host(api), note or "连接被拒绝")
+            return False
+        except Exception as exc:
+            log.warning("QQ 机器人发给 %s 失败 %s: %s", target, _host(api), exc)
+            return False
+        if isinstance(data, dict) and (data.get("status") == "ok" or data.get("retcode") == 0):
+            log.info("QQ 机器人已发给 %s", target)
             return True
-        log.warning("QQ 机器人返回异常 %s: %s", _host(api), data)
-    except requests.ConnectionError:
-        from .napcat_up import wake_http
-        note = wake_http(api)
-        log.warning("QQ 机器人推送失败 %s。%s", _host(api), note or "连接被拒绝")
-    except Exception as exc:
-        log.warning("QQ 机器人推送失败 %s: %s", _host(api), exc)
-    return False
+        why = data.get("message") or data.get("wording") or data if isinstance(data, dict) else data
+        log.warning("QQ 机器人发给 %s 失败 %s: %s", target, _host(api), why)
+        return False
 
 
 def send_admin_login_qr(config: dict, qrcode_path: str, target: str = "",
@@ -169,9 +175,24 @@ def send_admin_login_qr(config: dict, qrcode_path: str, target: str = "",
     return ok
 
 
+def _notify_bot(config: dict) -> tuple:
+    """给订阅 QQ 发私聊的那台 NapCat。通知里写了就用通知，没写就用登录.内部QQ。"""
+    note = (config or {}).get("通知") or {}
+    api = str(note.get("qq_api") or "").strip()
+    token = str(note.get("qq_token") or "").strip()
+    if api:
+        return api, token
+    from .qq_login import scan_napcat_endpoint
+    return scan_napcat_endpoint(config)
+
+
 def push_watch(config: dict, row: dict, text: str) -> None:
-    """按服务器「通知」里的机器人，私聊给这个账号填的 QQ。没填的跳过。"""
+    """按服务器上的机器人，私聊给这个账号填的 QQ。没填 QQ 的跳过。"""
     note = config.get("通知") or {}
     send_feishu(note.get("feishu_webhook") or "", text)
-    send_qq(note.get("qq_api") or "", note.get("qq_token") or "",
-            row.get("qq_target") or "", text)
+    target = str(row.get("qq_target") or "").strip()
+    api, token = _notify_bot(config)
+    if target and not api:
+        log.warning("订阅 QQ %s 没发出去：通知.qq_api 和登录.内部QQ 都没写地址", target)
+        return
+    send_qq(api, token, target, text)
