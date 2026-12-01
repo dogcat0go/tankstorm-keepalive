@@ -32,6 +32,7 @@ let seatBusy = false;
 let dragMoved = false;
 let dragAt = null;
 let pressAt = null;
+let pressCity = null;
 let camSet = false;
 let deskRaw = "";
 let zoom = 1;
@@ -269,12 +270,14 @@ function onMapDown(e) {
     pinch = { dist: span.dist, zoom, x: span.x, y: span.y };
     dragAt = null;
     pressAt = null;
+    pressCity = null;
     dragMoved = true;
     mapDrag.value = true;
   } else {
     dragMoved = false;
     dragAt = { x: e.clientX, y: e.clientY };
     pressAt = { x: e.clientX, y: e.clientY };
+    pressCity = cityUnder(e.clientX, e.clientY);
   }
   if (pointing) return;
   pointing = true;
@@ -306,8 +309,9 @@ function onMapMove(e) {
   if (!dragAt) return;
   const dx = e.clientX - dragAt.x;
   const dy = e.clientY - dragAt.y;
+  const slop = pressCity ? 64 : 24;
   if (!dragMoved) {
-    if (dx * dx + dy * dy <= 24 * 24) return;
+    if (dx * dx + dy * dy <= slop * slop) return;
     dragMoved = true;
     mapDrag.value = true;
     dragAt = { x: e.clientX, y: e.clientY };
@@ -331,12 +335,15 @@ function onMapUp(e) {
     return;
   }
   const start = pressAt;
+  const aimed = pressCity;
   const x = e && e.clientX;
   const y = e && e.clientY;
   const hasUp = !!(e && (x || y));
+  const slop = aimed ? 64 : 24;
   const tap = !!(e && e.type === "pointerup" && start && !dragMoved
-    && (!hasUp || Math.hypot(x - start.x, y - start.y) <= 24));
+    && (!hasUp || Math.hypot(x - start.x, y - start.y) <= slop));
   pressAt = null;
+  pressCity = null;
   dragAt = null;
   mapDrag.value = false;
   if (!pointing) return;
@@ -345,7 +352,7 @@ function onMapUp(e) {
   window.removeEventListener("pointerup", onMapUp);
   window.removeEventListener("pointercancel", onMapUp);
   if (!tap) return;
-  const found = (hasUp && cityUnder(x, y)) || cityUnder(start.x, start.y);
+  const found = aimed || (hasUp && cityUnder(x, y)) || cityUnder(start.x, start.y);
   if (found) pick(found);
 }
 
@@ -628,7 +635,7 @@ function runOn(c, op) {
     err.value = team.value.task === "pause" ? "编队任务暂停着，先继续" : "先开始编队任务";
     return;
   }
-  const mine = op === "move" || op === "attack"
+  const mine = op === "move" || op === "attack" || op === "clear"
     ? called.value.filter((id) => members.value.some((a) => a.id === id))
     : [];
   const names = members.value.filter((a) => mine.includes(a.id)).map((a) => a.username || "成员").join("、");
@@ -636,6 +643,10 @@ function runOn(c, op) {
     const owner = c.owner ? (view.value.countries.find((x) => x.id === c.owner)?.name || c.owner) : "归属未知";
     const crowd = names ? `只让 ${names} 走` : "队里在线的号会一起走";
     if (!window.confirm(`攻打 ${c.name}（${owner}）？${crowd}。敌城有人就打，空城会占领。一次最多走进 8 座城。`)) return;
+  }
+  if (op === "clear") {
+    const crowd = names ? `只给 ${names} 排` : "队里已加入的号都会排";
+    if (!window.confirm(`清城 ${c.name}？${crowd}。留空 UID，按各号自己的清城页数和恢复卡打整座城。`)) return;
   }
   if (op === "morale") {
     if (!window.confirm("用体力补士气？人要在本国首都或相邻城，体力要大于 70。")) return;
@@ -706,7 +717,7 @@ onUnmounted(() => {
 
 <template>
   <h2>指挥测试</h2>
-  <p class="muted">编队名称默认是国战编队，可以改。创建后填写对方账号发出邀请。对方接受前是等待加入，接受后是已加入；退出或被踢出是已退出。名单上另显示在线或离线、当前所在城市，以及这个号配置的最多恢复卡。城市用保活已经记下的位置，页面每秒看一次。指挥者可以踢人。管理在这个测试页。成员要在自己的页面看到编队，需要在账号配置里勾上「参与指挥测试」。编队任务有开始、暂停和结束。结束之后队员还在，下次可以直接再开始。进行中或暂停时，已加入的号自己的攻打和日常先停，退出或任务结束后再继续。下面是这一次任务的现场战报，最近 50 条，可以按人和结果筛。重新开始、结束、重新点攻打，或者有人加入、退出、被踢，这些记录就清掉。打不过仍记在原来的战败库。有人被打回去时，没在战败库里的队员会先打这个敌人。点地图上的城，弹出移动、攻打或打开。按住地图拖动，滚轮或双指缩放。点中的城市亮一圈，成员所在的城市也有一圈，人走到哪就跟到哪。指挥者自己会做。已加入的号才会跟着做。右边勾选成员，勾了就只调动勾上的人，不勾是全队一起做。移动只走路。补士气只在本国首都和相邻城，体力要大于 70。攻打会走进敌方城，有人就打，空城会占领，一次最多 8 座城。打开城市在地图上弹出城里的人，一页 15 人，下面可以翻页。敌我都看，并写出城里一共有多少人。不打。</p>
+  <p class="muted">编队名称默认是国战编队，可以改。创建后填写对方账号发出邀请。对方接受前是等待加入，接受后是已加入；退出或被踢出是已退出。名单上另显示在线或离线、当前所在城市，以及这个号配置的最多恢复卡。城市用保活已经记下的位置，页面每秒看一次。指挥者可以踢人。管理在这个测试页。成员要在自己的页面看到编队，需要在账号配置里勾上「参与指挥测试」。编队任务有开始、暂停和结束。结束之后队员还在，下次可以直接再开始。进行中或暂停时，已加入的号自己的攻打和日常先停，退出或任务结束后再继续。下面是这一次任务的现场战报，最近 50 条，可以按人和结果筛。重新开始、结束、重新点攻打，或者有人加入、退出、被踢，这些记录就清掉。打不过仍记在原来的战败库。有人被打回去时，没在战败库里的队员会先打这个敌人。点地图上的城，弹出移动、攻打或打开。按住地图拖动，滚轮或双指缩放。点中的城市亮一圈，成员所在的城市也有一圈，人走到哪就跟到哪。指挥者自己会做。已加入的号才会跟着做。右边勾选成员，勾了就只调动勾上的人，不勾是全队一起做。移动只走路。补士气只在本国首都和相邻城，体力要大于 70。攻打会走进敌方城，有人就打，空城会占领，一次最多 8 座城。打开城市在地图上弹出城里的人，一页 15 人，下面可以翻页。敌我都看，并写出城里一共有多少人，打开本身不打。关闭左边可以清城，按各号自己的清城配置打整座城。</p>
   <p v-if="err" class="err">{{ err }}</p>
   <div class="desk-manage">
     <form class="lock-row" @submit.prevent="makeTeam()">
@@ -813,7 +824,10 @@ onUnmounted(() => {
         @wheel.stop>
         <div class="desk-pop-head">
           <h3>打开 {{ city.name }}</h3>
-          <button type="button" class="ghost" @click="lookOn = false">关闭</button>
+          <div class="desk-pop-actions">
+            <button type="button" :disabled="busy" @click="runOn(city, 'clear')">清城</button>
+            <button type="button" class="ghost" @click="lookOn = false">关闭</button>
+          </div>
         </div>
         <p class="muted">城里共 {{ !lookBag || lookBag.count == null ? "人数未知" : lookBag.count + " 人" }}<template v-if="lookBag && lookBag.owner_name"> · 归属 {{ lookBag.owner_name }}</template> · 这一页 {{ lookRows.length }} 人</p>
         <p v-if="opening" class="muted">{{ opening }}</p>
