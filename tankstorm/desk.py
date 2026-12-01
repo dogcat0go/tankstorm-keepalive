@@ -153,11 +153,12 @@ def _layout_war_map(graph):
         cap = country * 1000 + 101
         if cap in graph and smalls:
             pos[cap] = _at(_mean_deg(smalls), 575)
-        for seq, side in ((201, 12), (203, -12)):
+        for seq in (201, 203):
             big = country * 1000 + seq
             modo = country * 10000 + seq * 10
             if modo in graph and big in pos:
-                pos[modo] = _at(_layout_deg(*pos[big]) + side, 530)
+                # 顺着相连大城往外放，停在城圈外侧。
+                pos[modo] = _at(_layout_deg(*pos[big]), 550)
     pending = [cid for cid in graph if cid not in pos]
     for _ in range(4):
         still = []
