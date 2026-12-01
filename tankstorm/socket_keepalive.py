@@ -23,6 +23,7 @@
 没有该文件时本模块会给出清晰提示并退出，不会瞎跑。
 """
 
+import os
 import re
 import select
 import signal
@@ -2429,6 +2430,99 @@ def _socket_raw(sock):
     return raw
 
 
+def _open_attack_wake(uin: str) -> int:
+    """这条攻打线程的叫醒管道。写端按 QQ 号留着，网页下单时写一个字节。"""
+    read_fd, write_fd = os.pipe()
+    os.set_blocking(read_fd, False)
+    os.set_blocking(write_fd, False)
+    _wake_local.r = read_fd
+    with _wake_guard:
+        old = _wake_write.pop(uin, None)
+        _wake_write[uin] = write_fd
+    if old is not None:
+        try:
+            os.close(old)
+        except OSError:
+            pass
+    return read_fd
+
+
+def _close_attack_wake(uin: str, read_fd) -> None:
+    _wake_local.r = None
+    with _wake_guard:
+        write_fd = _wake_write.pop(uin, None)
+    for fd in (read_fd, write_fd):
+        if fd is None:
+            continue
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def _drain_wake(fd: int) -> None:
+    while True:
+        try:
+            chunk = os.read(fd, 256)
+        except (BlockingIOError, InterruptedError, OSError):
+            return
+        if not chunk:
+            return
+
+
+def poke_attack_thread(user_id=0, uin="") -> None:
+    """让这个攻打号的保活线程马上再查一次库。线程不在就不用叫。"""
+    from . import citydb
+
+    uin = str(uin or "").strip()
+    if not uin and user_id:
+        uin = str(citydb.attack_qq_of(int(user_id)) or "").strip()
+    if not uin:
+        return
+    with _wake_guard:
+        fd = _wake_write.get(uin)
+    if fd is None:
+        return
+    try:
+        os.write(fd, b"\x00")
+    except OSError:
+        pass
+
+
+def _wait_idle(sock, spec, ctx, seconds: float) -> str:
+    """空挂时等游戏包或叫醒。返回 wake、tick、down。
+
+    只有游戏包时把包读完，继续等，不回到查库。叫醒或到点才回去领单。
+    """
+    raw = _socket_raw(sock)
+    wake = getattr(_wake_local, "r", None)
+    watch = []
+    if raw is not None:
+        watch.append(raw)
+    if isinstance(wake, int):
+        watch.append(wake)
+    deadline = time.monotonic() + max(0.0, seconds)
+    if not watch:
+        time.sleep(min(1.0, max(seconds, 0.0)))
+        return "tick"
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return "tick"
+        try:
+            readable, _, _ = select.select(watch, [], [], left)
+        except (OSError, TypeError, ValueError):
+            time.sleep(min(1.0, max(left, 0.0)))
+            return "tick"
+        if not readable:
+            return "tick"
+        if isinstance(wake, int) and wake in readable:
+            _drain_wake(wake)
+            return "wake"
+        if not _wait_socket(sock, spec, ctx):
+            return "down"
+
+
 def _reply_online(sock, spec, ctx, data: bytes) -> bool:
     """这块字节开头是在线探测就回应。连接还在返回 True。"""
     reply = protocol.maybe_online_reply(spec, data, ctx)
@@ -3272,8 +3366,14 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
     prev_pump = daily.bind_idle_pump(_pump)
     prev_recv = daily.bind_on_recv(
         lambda data: _reply_online(sock, spec, ctx, data))
+    pending = True
     try:
         while not stop.is_set():
+            if not pending:
+                if _wait_idle(sock, spec, ctx, _IDLE_TICK) == "down":
+                    log.info("挂机时游戏连接断了，准备重连")
+                    return 0
+            pending = False
             try:
                 if _shutdown_stop():
                     return 0
@@ -3295,8 +3395,6 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
                     _refresh_camp_live(rec, sock)
                     _refresh_strike_live(rec, sock)
                     _refresh_egg_live(rec, sock)
-                    if not _wait_socket(sock, spec, ctx):
-                        raise OSError("服务器关闭连接")
                     continue
                 asked = citydb.take_attack_login()
                 if asked:
@@ -3311,10 +3409,12 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
                     held = citydb.squad_holds()
                     if not held and _run_requested_move(rec, sock, config, beater):
                         stated = False
+                        pending = True
                         continue
                     if (not held or citydb.squad_seat() == "run") and _run_desk_command(
                             rec, sock, config, beater):
                         stated = False
+                        pending = True
                         continue
                 else:
                     city = citydb.attack_move_pending()
@@ -3333,6 +3433,7 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
                     elif not mark:
                         desk_told = ""
                 if _refresh_asked_here(rec, sock, config):
+                    pending = True
                     continue
                 _refresh_equip_bag(rec, sock)
                 _refresh_camp_live(rec, sock)
@@ -3352,12 +3453,11 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
                                  job["id"], job["city_id"], job["uid"])
                         with _order_account(int(job.get("user_id") or 0)):
                             _fight_claimed(rec, sock, config, beater, job)
+                        pending = True
                         continue
                     if citydb.attack_order_ready():
                         hold_closed = False
                         citydb.set_attack_status("queue")
-                        if not _wait_socket(sock, spec, ctx):
-                            raise OSError("服务器关闭连接")
                         continue
                 side = citydb.claim_daily_job(side_kinds)
                 if side:
@@ -3368,21 +3468,16 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
                         _run_one_daily(rec, sock, config, beater, side)
                     citydb.set_attack_status("hold")
                     citydb.set_lane("war")
+                    pending = True
                     continue
                 if not citydb.attack_hold_on() and _jobs_open():
-                    if not _wait_socket(sock, spec, ctx):
-                        raise OSError("服务器关闭连接")
                     continue
                 if citydb.attack_hold_on():
                     hold_closed = False
                 if hold_closed:
-                    if not _wait_socket(sock, spec, ctx):
-                        raise OSError("服务器关闭连接")
                     continue
                 if not _begin_attack_hold(fresh=not stated):
                     hold_closed = True
-                    if not _wait_socket(sock, spec, ctx):
-                        raise OSError("服务器关闭连接")
                     continue
                 if not _jobs_open() and not citydb.attack_link_alive():
                     log.info("挂机保活游戏心跳没了，准备重连")
@@ -3392,16 +3487,13 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
                 stated = True
                 # 空挂只心跳、等订单。没有国家面板时不领单、不看路径。
                 if _war_on():
+                    before = path_box[0]
                     path_box[0] = _watch_blocked_path(
-                        rec, sock, config, beater, path_box[0])
-                if not _wait_socket(sock, spec, ctx):
-                    log.info("挂机时游戏连接断了，准备重连")
-                    return 0
+                        rec, sock, config, beater, before)
+                    if path_box[0] == 0.0 and before != 0.0:
+                        pending = True
             except sqlite3.Error as exc:
                 log.info("读库失败，游戏先不断开：%s", exc)
-                if not _wait_socket(sock, spec, ctx):
-                    log.info("攻打连接断了，准备重连")
-                    return 0
             except OSError:
                 log.info("攻打连接断了，准备重连")
                 return 0
@@ -3914,6 +4006,12 @@ def start_unbound_page_qr(config: dict, user_id: int, platform: str = "") -> str
 
 _pool_guard = threading.Lock()
 _pool = {}
+_wake_guard = threading.Lock()
+_wake_write = {}
+_wake_local = threading.local()
+# 空挂没有新订单、指挥或页面请求时，最多隔这么久再查一次库。
+# 路径还被挡住时，看路径本来就是 10 秒一次。
+_IDLE_TICK = 10.0
 _live_guard = threading.Lock()
 _live_socks = {}
 
@@ -3956,6 +4054,7 @@ def _attack_worker(config: dict, user_id: int, uin: str, name: str, on_page: boo
 
     from . import citydb
     citydb.set_attack_context(user_id, uin)
+    wake_r = None
     limit_key = str(uin or "").strip() or f"user:{user_id}"
     seen_gen = None
     _adopt_old_cookie(user_id, uin)
@@ -3978,6 +4077,7 @@ def _attack_worker(config: dict, user_id: int, uin: str, name: str, on_page: boo
 
     pulse = None
     try:
+        wake_r = _open_attack_wake(str(uin or ""))
         _drop_expired_limit()
         with _login_limits_guard:
             seen_gen = _login_gen.get(limit_key, 0)
@@ -4174,6 +4274,7 @@ def _attack_worker(config: dict, user_id: int, uin: str, name: str, on_page: boo
                 time.sleep(1)
                 continue
     finally:
+        _close_attack_wake(str(uin or ""), wake_r)
         if on_page:
             citydb.set_page_qr(False, user_id)
         _stop_pulse(pulse)
@@ -5439,3 +5540,7 @@ def run(qq, config: dict, with_daily: bool = False) -> int:
                 log.info("解密：python tools/redwar_rc4.py %s/s2c.bin --uid %s --write",
                          rec.stream.session_dir, ctx.get("uid") or "<uid>")
     return 0
+
+
+from . import citydb as _citydb
+_citydb.bind_attack_wake(poke_attack_thread)

@@ -358,14 +358,41 @@ def sideline_poison_wal():
         return False
 
 
+_attack_wake = None
+_wal_checked = False
+_wal_lock = threading.Lock()
+
+
+def bind_attack_wake(fn) -> None:
+    """有新订单、指挥或页面请求时叫醒对应的攻打线程。由保活进程挂上。"""
+    global _attack_wake
+    _attack_wake = fn
+
+
+def poke_attack(user_id=0, uin="") -> None:
+    fn = _attack_wake
+    if fn is None:
+        return
+    try:
+        fn(int(user_id or 0), str(uin or ""))
+    except Exception:
+        log.debug("叫醒攻打线程没成", exc_info=True)
+
+
 def connect(readonly=False, timeout=15):
     """打开库。只读不改 journal，避免 DB Browser 开着时 PRAGMA 抢锁失败。
 
     建表/改列只做一次。每次 connect 都 PRAGMA journal_mode 的话，
     DB Browser 占着写锁会连等三次，国战心跳就被拖死。
+    会截断主库的旧 wal 一个进程只认一次。挂机线程每秒打开几十次库，
+    每次都读 wal 和主库文件头，CPU 就耗在这里。
     """
-    global _schema_ready
-    sideline_poison_wal()
+    global _schema_ready, _wal_checked
+    if not _wal_checked:
+        with _wal_lock:
+            if not _wal_checked:
+                sideline_poison_wal()
+                _wal_checked = True
     if not _schema_ready:
         try:
             setup = sqlite3.connect(DB_FILE, timeout=timeout)
@@ -2077,6 +2104,7 @@ def add_attack_order(user_id: int, city_id: int, uid: str, cards=None) -> str:
             (user_id, city_id, uid, "pending", "", int(cards),
              _known_player_name(conn, uid, city_id), now, now))
         conn.commit()
+        poke_attack(user_id)
         return ""
     finally:
         conn.close()
@@ -2176,6 +2204,7 @@ def add_modo_order(user_id: int, cards, scheduled: bool = False) -> str:
         conn.commit()
     finally:
         conn.close()
+    poke_attack(user_id)
     if scheduled and order_id:
         _mark_modo_chest(order_id)
         mark_attack_resume(user_id)
@@ -2217,6 +2246,7 @@ def set_attack_hold(user_id: int, minutes) -> str:
         conn.commit()
     finally:
         conn.close()
+    poke_attack(user_id)
     return ""
 
 
@@ -2240,6 +2270,7 @@ def set_hold_all(user_id: int, on) -> str:
         conn.close()
     if not flag and minutes <= 0:
         _delete_signal(_mark_name("hold", user_id))
+    poke_attack(user_id)
     return ""
 
 
@@ -2290,6 +2321,7 @@ def set_shutdown_at(user_id: int, raw) -> str:
             return "没有这个账号"
     finally:
         conn.close()
+    poke_attack(user_id)
     return ""
 
 
@@ -2361,6 +2393,8 @@ def shelve_shutdown_work(user_ids=None) -> None:
         conn.close()
     for (uid,) in running:
         mark_attack_resume(int(uid))
+    for uid in ids:
+        poke_attack(uid)
 
 
 def shelve_due_accounts() -> None:
@@ -3714,6 +3748,7 @@ def enqueue_online_attack(user_id: int, city_id: int, uid: str) -> str:
             (int(user_id), int(city_id), uid, "pending", "", 1, cards,
              _known_player_name(conn, uid, city_id), now, now))
         conn.commit()
+        poke_attack(user_id)
         return ""
     finally:
         conn.close()
@@ -4936,6 +4971,7 @@ def request_attack_move(user_id: int, city_id) -> str:
         note = f"开始移动到 {where}"
     _upsert_signal(_mark_name("move", user_id), str(cid))
     note_attack_move_text(note, user_id)
+    poke_attack(user_id)
     return ""
 
 
@@ -5126,6 +5162,7 @@ def request_desk(user_id: int, op: str, city_id=0, page=0) -> str:
     mark = f"{op}:{cid}:{page}" if op == "open" and page > 0 else f"{op}:{cid}"
     _upsert_signal(_mark_name("desk", user_id), mark)
     note_desk_text(note, user_id)
+    poke_attack(user_id)
     return ""
 
 
@@ -5218,6 +5255,7 @@ def request_attack_here(user_id: int) -> str:
     if status.get("phase") == "login" or status.get("need_login"):
         return "还在登录，连上后再看所在城市"
     _upsert_signal(_mark_name("hereask", user_id), "1")
+    poke_attack(user_id)
     return ""
 
 
@@ -5632,6 +5670,7 @@ def request_camp_live(user_id: int) -> str:
     if base_tier(user_tier(user_id)):
         _upsert_signal(_mark_name("strikeask", user_id), "1")
         _upsert_signal(_mark_name("eggask", user_id), "1")
+    poke_attack(user_id)
     return ""
 
 
@@ -5775,6 +5814,7 @@ def request_equip_bag(user_id: int) -> str:
                 or int(data["n"]) < EQUIP_ASK_TRIES):
             return ""
         _equip_save(user_id, {"n": 1, "at": now, "st": "wait"})
+    poke_attack(user_id)
     return ""
 
 
@@ -6504,6 +6544,7 @@ def save_scan_plan(gap_sec, quiet_start, quiet_end, ranges) -> str:
 def ask_attack_login(user_id: int = 0) -> None:
     """让这个攻打 QQ 自己的线程去推二维码。不碰别的 QQ。"""
     _upsert_signal(_mark_name("login", user_id), "1")
+    poke_attack(user_id)
 
 
 def mark_login_expired(user_id: int = 0, why: str = "") -> None:
@@ -6586,12 +6627,15 @@ def set_attack_paused(on: bool, user_id: int = 0) -> bool:
     name = _mark_name("pause", user_id)
     if on:
         _upsert_signal(name, "1")
+        poke_attack(user_id)
         return True
     if _signal_value(name) in ("", "0") and _signal_value("pause") != str(user_id):
+        poke_attack(user_id)
         return True
     _upsert_signal(name, "0")
     if _signal_value("pause") == str(user_id):
         _upsert_signal("pause", "0")
+    poke_attack(user_id)
     return True
 
 
@@ -7148,6 +7192,8 @@ def enqueue_due_daily_jobs(guild_defaults=None) -> list:
     for user_id in enqueue_due_guild_tasks(guild_defaults):
         if user_id not in queued:
             queued.append(user_id)
+    for user_id in queued:
+        poke_attack(user_id)
     return queued
 
 
@@ -7286,6 +7332,8 @@ def enqueue_due_guild_tasks(defaults=None) -> list:
             else:
                 log.info("公会任务：账号 %s 满一小时，已排队", name)
         conn.commit()
+        for user_id in queued:
+            poke_attack(user_id)
         return queued
     finally:
         conn.close()
@@ -7388,6 +7436,8 @@ def enqueue_due_friday_guild_camp(defaults=None) -> list:
             queued.append(int(user_id))
             log.info("公会战役：账号 %s 周五 10:10 还在线，已排队", name)
         conn.commit()
+        for user_id in queued:
+            poke_attack(user_id)
         return queued
     finally:
         conn.close()
@@ -7932,6 +7982,7 @@ def enqueue_daily_job(user_id: int, kind: str, params=None) -> str:
             "VALUES (?,?,?,'pending','',?,?)",
             (user_id, kind, json.dumps(clean, ensure_ascii=False), now, now))
         conn.commit()
+        poke_attack(user_id)
         return ""
     finally:
         conn.close()
@@ -8740,6 +8791,7 @@ def enqueue_chest_job(user_id: int) -> str:
         conn.commit()
     finally:
         conn.close()
+    poke_attack(user_id)
     log.info("登录账号 %s 刷摩多结束，排队领取国家宝箱", username_of(user_id))
     return ""
 
