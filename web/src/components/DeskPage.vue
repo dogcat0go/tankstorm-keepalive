@@ -31,6 +31,7 @@ let seatTimer = 0;
 let seatBusy = false;
 let dragMoved = false;
 let dragAt = null;
+let pressAt = null;
 let camSet = false;
 let deskRaw = "";
 let zoom = 1;
@@ -227,15 +228,15 @@ function cityAt(clientX, clientY) {
     const dot = screenOf(m, c.x, c.y);
     const dx = clientX - dot.x;
     const dy = clientY - dot.y;
-    const r = ((c.capital || c.id === 9101) ? 9 : 5.5) * scale + 10;
+    const r = Math.max(28, ((c.capital || c.id === 9101) ? 9 : 5.5) * scale + 18);
     const dd = dx * dx + dy * dy;
     if (dd <= r * r && dd < dotD) {
       dotD = dd;
       dotHit = c;
     }
     const lab = screenOf(m, c.lx ?? c.x, c.ly ?? c.y);
-    const half = String(c.name || "").length * 6 + 8;
-    if (Math.abs(clientX - lab.x) <= half && clientY >= lab.y - 14 && clientY <= lab.y + 6) {
+    const half = Math.max(28, String(c.name || "").length * 8);
+    if (Math.abs(clientX - lab.x) <= half && clientY >= lab.y - 24 && clientY <= lab.y + 12) {
       const nd = (clientX - lab.x) ** 2 + (clientY - (lab.y - 6)) ** 2;
       if (nd < nameD) {
         nameD = nd;
@@ -246,20 +247,34 @@ function cityAt(clientX, clientY) {
   return dotHit || nameHit;
 }
 
+function cityUnder(x, y) {
+  const el = document.elementFromPoint(x, y);
+  const node = el && el.closest ? el.closest("[data-city]") : null;
+  if (node) {
+    const id = Number(node.getAttribute("data-city"));
+    const found = (view.value.cities || []).find((c) => c.id === id);
+    if (found) return found;
+  }
+  return cityAt(x, y);
+}
+
 function onMapDown(e) {
   if (e.pointerType === "mouse" && e.button !== 0) return;
+  if (e.cancelable) e.preventDefault();
   fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   mapBox = e.currentTarget;
+  holdPointers();
   const span = fingerSpan();
   if (span) {
     pinch = { dist: span.dist, zoom, x: span.x, y: span.y };
     dragAt = null;
+    pressAt = null;
     dragMoved = true;
     mapDrag.value = true;
-    holdPointers();
   } else {
     dragMoved = false;
     dragAt = { x: e.clientX, y: e.clientY };
+    pressAt = { x: e.clientX, y: e.clientY };
   }
   if (pointing) return;
   pointing = true;
@@ -292,10 +307,11 @@ function onMapMove(e) {
   const dx = e.clientX - dragAt.x;
   const dy = e.clientY - dragAt.y;
   if (!dragMoved) {
-    if (dx * dx + dy * dy <= 9) return;
+    if (dx * dx + dy * dy <= 24 * 24) return;
     dragMoved = true;
     mapDrag.value = true;
-    holdPointers();
+    dragAt = { x: e.clientX, y: e.clientY };
+    return;
   }
   panDX += dx;
   panDY += dy;
@@ -314,9 +330,13 @@ function onMapUp(e) {
     dragMoved = true;
     return;
   }
-  const tap = e && e.type === "pointerup" && !dragMoved;
+  const start = pressAt;
   const x = e && e.clientX;
   const y = e && e.clientY;
+  const hasUp = !!(e && (x || y));
+  const tap = !!(e && e.type === "pointerup" && start && !dragMoved
+    && (!hasUp || Math.hypot(x - start.x, y - start.y) <= 24));
+  pressAt = null;
   dragAt = null;
   mapDrag.value = false;
   if (!pointing) return;
@@ -325,7 +345,7 @@ function onMapUp(e) {
   window.removeEventListener("pointerup", onMapUp);
   window.removeEventListener("pointercancel", onMapUp);
   if (!tap) return;
-  const found = cityAt(x, y);
+  const found = (hasUp && cityUnder(x, y)) || cityUnder(start.x, start.y);
   if (found) pick(found);
 }
 
@@ -660,7 +680,6 @@ function turnLook(step) {
 }
 
 function pick(c) {
-  if (dragMoved) return;
   cityId.value = c.id;
   actOn.value = true;
   err.value = "";
@@ -740,7 +759,7 @@ onUnmounted(() => {
       @pointerdown="onMapDown">
       <svg v-if="view.cities.length" ref="mapSvg" role="img" aria-label="城市地图">
         <line v-for="e in edges" :key="e.id" :x1="e.x1" :y1="e.y1" :x2="e.x2" :y2="e.y2" />
-        <g v-for="c in view.cities" :key="c.id">
+        <g v-for="c in view.cities" :key="c.id" :data-city="c.id">
           <circle
             v-if="seated[c.id]"
             class="desk-ring desk-ring-seat"
