@@ -33,6 +33,7 @@ let dragMoved = false;
 let dragAt = null;
 let pressAt = null;
 let pressCity = null;
+let shieldClick = false;
 let camSet = false;
 let deskRaw = "";
 let zoom = 1;
@@ -261,10 +262,9 @@ function cityUnder(x, y) {
 
 function onMapDown(e) {
   if (e.pointerType === "mouse" && e.button !== 0) return;
-  if (e.cancelable) e.preventDefault();
+  if (e.pointerType !== "mouse" && e.cancelable) e.preventDefault();
   fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   mapBox = e.currentTarget;
-  holdPointers();
   const span = fingerSpan();
   if (span) {
     pinch = { dist: span.dist, zoom, x: span.x, y: span.y };
@@ -273,6 +273,7 @@ function onMapDown(e) {
     pressCity = null;
     dragMoved = true;
     mapDrag.value = true;
+    holdPointers();
   } else {
     dragMoved = false;
     dragAt = { x: e.clientX, y: e.clientY };
@@ -314,6 +315,8 @@ function onMapMove(e) {
     if (dx * dx + dy * dy <= slop * slop) return;
     dragMoved = true;
     mapDrag.value = true;
+    holdPointers();
+    if (e.cancelable) e.preventDefault();
     dragAt = { x: e.clientX, y: e.clientY };
     return;
   }
@@ -694,6 +697,19 @@ function pick(c) {
   cityId.value = c.id;
   actOn.value = true;
   err.value = "";
+  shieldClick = true;
+  setTimeout(() => { shieldClick = false; }, 0);
+}
+
+function keepOpen(e) {
+  if (!shieldClick) return;
+  e.preventDefault();
+  e.stopPropagation();
+}
+
+function pickCity(c) {
+  if (dragMoved || !c) return;
+  pick(c);
 }
 
 function useTool(op) {
@@ -770,7 +786,7 @@ onUnmounted(() => {
       @pointerdown="onMapDown">
       <svg v-if="view.cities.length" ref="mapSvg" role="img" aria-label="城市地图">
         <line v-for="e in edges" :key="e.id" :x1="e.x1" :y1="e.y1" :x2="e.x2" :y2="e.y2" />
-        <g v-for="c in view.cities" :key="c.id" :data-city="c.id">
+        <g v-for="c in view.cities" :key="c.id" :data-city="c.id" @click="pickCity(c)">
           <circle
             v-if="seated[c.id]"
             class="desk-ring desk-ring-seat"
@@ -802,6 +818,7 @@ onUnmounted(() => {
         role="dialog"
         :aria-label="city.name + ' 的操作'"
         @pointerdown.stop
+        @click.capture="keepOpen"
         @wheel.stop>
         <div class="desk-pop-head">
           <h3>{{ city.name }} {{ city.id }}</h3>
