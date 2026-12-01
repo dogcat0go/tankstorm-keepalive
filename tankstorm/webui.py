@@ -320,7 +320,7 @@ def _scan_login_in_file(path: str, max_bytes: int):
 
 
 def _tail_scan_login(path: str):
-    """登录日志末尾最后一条扫描号记录。当天文件被攻打号占满时，再看前几天的。"""
+    """登录日志末尾最后一条扫描号记录。当天文件没有时，再看留下来的旧文件。"""
     last = _scan_login_in_file(path, 4_000_000)
     if last:
         return last
@@ -333,7 +333,7 @@ def _tail_scan_login(path: str):
     rotated = sorted(
         (os.path.join(folder, item) for item in names if item.startswith(name + ".")),
         reverse=True)
-    for item in rotated[:3]:
+    for item in rotated[:14]:
         last = _scan_login_in_file(item, 4_000_000)
         if last:
             return last
@@ -345,6 +345,8 @@ def _scan_login_phase(msg: str) -> str:
         return "wait"
     if "已扫码" in msg:
         return "scanned"
+    if "等待手机确认" in msg or "等待手机点确认" in msg:
+        return "wait"
     if "二维码已失效" in msg or "二维码已过期" in msg:
         return "expired"
     if msg.startswith("开始取二维码"):
@@ -367,13 +369,15 @@ def _scan_login_view() -> dict:
     """扫描号现在是否在等扫码。过期图不交给页面。"""
     last = _tail_scan_login(user_path(os.path.join("logs", "login.log")))
     qr_path = user_path("qrcode.png")
-    if not last:
+    accounts = _scan_accounts()
+    waiting = any(item.get("phase") == "wait" for item in accounts)
+    if not last and not waiting:
         return {"phase": "none",
                 "detail": "登录日志里还没有扫描号的记录。",
                 "at": "", "qr": False, "qr_at": "",
-                "accounts": _scan_accounts()}
-    at, msg = last
-    phase = _scan_login_phase(msg)
+                "accounts": accounts}
+    at, msg = last if last else ("", "")
+    phase = _scan_login_phase(msg) if last else "none"
     mtime = 0.0
     qr_at = ""
     try:
@@ -393,6 +397,12 @@ def _scan_login_view() -> dict:
             show = True
         else:
             phase = "stale"
+    elif waiting and mtime and time.time() - mtime <= 150:
+        phase = "wait"
+        show = True
+        at = ""
+    elif waiting and phase in ("none", "other", "ok"):
+        phase = "stale"
     detail = {
         "wait": "扫描号正在等扫码。用这个号的手机 QQ 扫下面的图。大约两分钟过期，过期后这里会换成新的。不要把图存进同一部手机的相册再扫。",
         "scanned": "手机已经扫到，请在手机 QQ 上点确认。",
@@ -409,7 +419,7 @@ def _scan_login_view() -> dict:
             detail = "扫描号这会儿不在等扫码。" + short + "。"
     return {"phase": phase, "detail": detail, "at": at,
             "qr": show, "qr_at": qr_at if show else "",
-            "accounts": _scan_accounts()}
+            "accounts": accounts}
 
 
 _FEATURE_LOCK = threading.Lock()
