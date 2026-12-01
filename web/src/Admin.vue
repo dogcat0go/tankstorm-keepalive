@@ -952,7 +952,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <main :class="{ 'admin-log': !!logQq }">
+  <main :class="{ 'admin-log': !!logQq, 'admin-desk': sheet === 'desk' }">
     <h1>管理</h1>
     <p class="lead" v-if="!me">
       管理员登录后，在这里查看成员配置、安排扫描，并查看每个攻打 QQ 的状态。

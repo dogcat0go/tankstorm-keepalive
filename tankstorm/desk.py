@@ -1164,7 +1164,7 @@ def set_task(team_id, state) -> str:
         ("run", "idle"): "编队任务结束，自己的任务可以继续",
         ("pause", "idle"): "编队任务结束，自己的任务可以继续",
     }.get((current, state), "")
-    if state == "idle" or (state == "run" and current == "idle"):
+    if state == "run" and current == "idle":
         citydb.clear_team_hits(team_id)
     for who in _member_rows(team_id):
         if who["state"] != "in":
