@@ -537,7 +537,7 @@ def order(team_id, op, city_id, user_ids=None, page=0) -> tuple:
         return "没有这支编队", []
     if team["task"] == "pause":
         return "编队任务暂停着，先继续", []
-    if team["task"] != "run":
+    if team["task"] != "run" and op != "open":
         return "先开始编队任务", []
     if op != "morale" and city_id <= 0:
         return "要选一座城", []
