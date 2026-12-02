@@ -1684,6 +1684,10 @@ def _handler(config: dict):
                         why, lines = desk.order(
                             data.get("team_id"), data.get("op"), data.get("city_id"),
                             data.get("user_ids"), data.get("page"))
+                    elif action == "supply":
+                        why = desk.set_member_supply(
+                            data.get("team_id"), data.get("user_id"),
+                            data.get("cards"), data.get("away_morale"))
                     else:
                         why = "没有这个操作"
                     if why:

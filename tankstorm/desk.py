@@ -537,7 +537,7 @@ def order(team_id, op, city_id, user_ids=None, page=0) -> tuple:
         return "没有这支编队", []
     if team["task"] == "pause":
         return "编队任务暂停着，先继续", []
-    if team["task"] != "run":
+    if team["task"] != "run" and op != "open":
         return "先开始编队任务", []
     if op != "morale" and city_id <= 0:
         return "要选一座城", []
@@ -834,13 +834,14 @@ def _accounts() -> list:
     try:
         rows = conn.execute(
             "SELECT id, username, IFNULL(region,0), IFNULL(game_country,0), "
-            "IFNULL(attack_qq,'') FROM app_user "
+            "IFNULL(attack_qq,''), IFNULL(card_max,100), IFNULL(away_morale,100) "
+            "FROM app_user "
             "WHERE IFNULL(attack_qq,'')!='' ORDER BY id"
         ).fetchall()
     finally:
         conn.close()
     out = []
-    for uid, username, region, country, qq in rows:
+    for uid, username, region, country, qq, cards, away in rows:
         status = citydb.attack_status(int(uid))
         here = str(status.get("here") or "")
         here_id = int(here.split(" ", 1)[0]) if here.split(" ", 1)[0].isdigit() else 0
@@ -858,6 +859,8 @@ def _accounts() -> list:
             "here_id": here_id,
             "morale": status.get("morale"),
             "power": status.get("power"),
+            "card_max": int(cards if cards is not None else 100),
+            "away_morale": int(away if away is not None else 100),
             "desk_note": status.get("desk_note") or "",
             "look": citydb.load_desk_look(int(uid)),
         })
@@ -1164,7 +1167,7 @@ def set_task(team_id, state) -> str:
         ("run", "idle"): "编队任务结束，自己的任务可以继续",
         ("pause", "idle"): "编队任务结束，自己的任务可以继续",
     }.get((current, state), "")
-    if state == "idle" or (state == "run" and current == "idle"):
+    if state == "run" and current == "idle":
         citydb.clear_team_hits(team_id)
     for who in _member_rows(team_id):
         if who["state"] != "in":
@@ -1183,6 +1186,40 @@ def set_task_own(user_id, state) -> str:
     if not team_id:
         return "你不是编队的指挥者"
     return set_task(team_id, state)
+
+
+def set_member_supply(team_id, user_id, cards, away_morale) -> str:
+    """改已加入队员自己账号上的恢复卡上限和城外补士气。成功返回空字符串。
+
+    恢复卡上限是 app_user.card_max，清城下单时读这个数。
+    城外补士气是 app_user.away_morale，国战订单开始时按现有规则用。
+    """
+    try:
+        team_id = int(team_id)
+        user_id = int(user_id)
+    except (TypeError, ValueError):
+        return "没有这个队员"
+    who = None
+    for row in _member_rows(team_id):
+        if row["id"] == user_id:
+            who = row
+            break
+    if not who:
+        return "没有这个队员"
+    if who["state"] != "in":
+        return "只有已加入的队员能改"
+    _, why = citydb._parse_away_morale(away_morale)
+    if why:
+        return why
+    why = citydb.set_attack_cards(user_id, cards)
+    if why:
+        return why
+    why = citydb.set_away_morale(user_id, away_morale)
+    if why:
+        return why
+    _seat_at.pop(team_id, None)
+    _seat_box.pop(team_id, None)
+    return ""
 
 
 def set_accept(user_id, on) -> str:
