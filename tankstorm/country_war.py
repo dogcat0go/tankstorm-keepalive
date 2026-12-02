@@ -1369,15 +1369,115 @@ def _miss_text(who, drop=None, left=None, lost=None, after=None) -> str:
     return "，".join(parts)
 
 
+def _turn_pages_for(sock, rec, owner, city, uid, page, user_cnt):
+    """这一页没有要打的人。先翻后面的页，翻完再从第 0 页找到这一页前面。
+
+    找到就返回 (页码, 玩家, 归属国)。城翻完还没有就返回 None。
+    该停手时返回 ("halt", 原因, 归属国)。调用前当前页已经看过。
+    """
+    from . import citydb
+
+    try:
+        page = max(0, int(page or 0))
+    except (TypeError, ValueError):
+        page = 0
+    try:
+        owner = int(owner or 0)
+    except (TypeError, ValueError):
+        owner = 0
+    last = None
+    if isinstance(user_cnt, int) and not isinstance(user_cnt, bool) and user_cnt > 0:
+        last = max(0, (int(user_cnt) - 1) // 15)
+    log.info("[打人] %s 不在第 %d 页，翻到下一页再找", uid, page)
+
+    def _look(pg):
+        nonlocal owner, last
+        held = citydb.fight_hold()
+        if held:
+            return "halt", held
+        stopped = _manual_stop()
+        if stopped:
+            return "halt", stopped
+        req_type = 3 if pg == 0 else 7
+        since = _send(sock, rec, req_type, country=owner, city=city, page=pg)
+        cd = _wait(sock, rec, since, req_type, timeout=WAIT_ATK)
+        if not isinstance(cd, dict):
+            return "stop", None
+        ret = cd.get("ret")
+        if ret not in (0, None):
+            return "stop", None
+        _note_here_from(cd)
+        got_owner = _read_path(cd, "cityData.field2")
+        if isinstance(got_owner, int) and not isinstance(got_owner, bool) and got_owner:
+            owner = got_owner
+        cnt = cd.get("userCnt")
+        if not isinstance(cnt, int) or isinstance(cnt, bool):
+            cnt = _read_path(cd, "cityData.field5")
+        if isinstance(cnt, int) and not isinstance(cnt, bool) and cnt > 0:
+            last = max(last or 0, (cnt - 1) // 15)
+        listed = _wait_city_users(sock, rec, since, city, timeout=2.0)
+        hit = _listed_user(listed, uid)
+        if hit is not None:
+            return "hit", hit
+        if last is not None and pg >= last:
+            return "end", None
+        if last is None and (not listed or len(listed) < 15):
+            return "end", None
+        return "next", None
+
+    def _scan(pages):
+        misses = 0
+        for pg in pages:
+            kind, hit = _look(pg)
+            if kind == "halt":
+                return "halt", hit, owner
+            if kind == "stop":
+                misses += 1
+                if misses >= 2:
+                    return "halt", "翻页没有回包", owner
+                _nap(0.4)
+                continue
+            misses = 0
+            if kind == "hit":
+                log.info("[打人] %s 在第 %d 页", (hit or {}).get("name") or uid, pg)
+                return pg, hit, owner
+            if kind == "end":
+                return None
+            _nap(0.4)
+        return None
+
+    forward_end = last if last is not None else 1999
+    found = _scan(range(page + 1, min(forward_end, 1999) + 1))
+    if found is not None:
+        return found
+    if page > 0:
+        log.info("[打人] %s 后面的页没有，从前面的页再找", uid)
+        found = _scan(range(0, page))
+        if found is not None:
+            return found
+    kind, hit = _look(page)
+    if kind == "halt":
+        return "halt", hit, owner
+    if kind == "stop":
+        return "halt", "翻页没有回包", owner
+    if kind == "hit":
+        log.info("[打人] %s 回到第 %d 页", (hit or {}).get("name") or uid, page)
+        return page, hit, owner
+    log.info("[打人] %s 这座城的页里没有", uid)
+    return None
+
+
 def attack_player(rec, sock, config: dict, uid, times: int = 1,
                   sweep: bool = False, city_id: int = 0, country: int = 0,
                   beat=None, card_used: int = 0, until_down: bool = False,
                   disp_name="", last_act: float = 0.0, page: int = 0,
-                  cd_until: float = 0.0, cd_sec=None, on_wait=None) -> dict:
+                  cd_until: float = 0.0, cd_sec=None, on_wait=None,
+                  seek: bool = False) -> dict:
     """离线打指定玩家。照 2026-09-24 抓包：开城面板 type:3，再 type:14/19。
 
     不发 type:4（迁城）。人不在邻城时服务端会拒，把 ret 记下来就停。
     city/country 没给时从 city_players.db 按 uid 补。
+    seek 为真时，这一页没有这个人就翻到后面的页再找，后面没有再往前找。
     """
     from . import citydb
 
@@ -1426,7 +1526,7 @@ def attack_player(rec, sock, config: dict, uid, times: int = 1,
     try:
         return _attack_player(rec, sock, my, uid, times, act, name, cost,
                               cooldown, out, conf, card_used, until_down,
-                              last_act, page, cd_until, on_wait)
+                              last_act, page, cd_until, on_wait, seek)
     finally:
         restore_beat()
 
@@ -1451,7 +1551,7 @@ def _lost_city_reason(loc, city, start=None) -> str:
 
 def _attack_player(rec, sock, my, uid, times, act, name, cost, cooldown, out,
                    conf=None, card_used=0, until_down=False, last_act=0.0,
-                   page=0, cd_until=0.0, on_wait=None):
+                   page=0, cd_until=0.0, on_wait=None, seek=False):
     from . import citydb
 
     city, owner = out["城市"], out["国家"]
@@ -1491,6 +1591,7 @@ def _attack_player(rec, sock, my, uid, times, act, name, cost, cooldown, out,
     raw_merit = _read_path(panel, F_MERIT)
     merit0 = raw_merit if isinstance(raw_merit, int) and not isinstance(raw_merit, bool) else 0
     panel_miss = 0
+    sought = False
 
     def _cool(wait):
         return _nap_here(sock, rec, my, wait)
@@ -1555,6 +1656,18 @@ def _attack_player(rec, sock, my, uid, times, act, name, cost, cooldown, out,
             out["国家"] = owner
         listed = _wait_city_users(sock, rec, since, city, timeout=2.0)
         p = _listed_user(listed, uid)
+        if p is None and seek and not out.get("成功") and not sought:
+            sought = True
+            cnt = cd.get("userCnt") if isinstance(cd, dict) else None
+            if not isinstance(cnt, int) or isinstance(cnt, bool):
+                cnt = _read_path(cd, "cityData.field5") if isinstance(cd, dict) else None
+            found = _turn_pages_for(sock, rec, owner, city, uid, page, cnt)
+            if isinstance(found, tuple) and found[0] == "halt":
+                out["停止原因"] = found[1] or "已手动关停"
+                break
+            if found:
+                page, p, owner = found
+                out["国家"] = owner
         if p and p.get("name"):
             out["名字"] = p["name"]
             who = p["name"]
@@ -1564,6 +1677,8 @@ def _attack_player(rec, sock, my, uid, times, act, name, cost, cooldown, out,
             if out["成功"]:
                 out["击退"] = True
                 log.info("[打人] %s 已不在本页，视为击退", who)
+            elif sought:
+                log.info("[打人] %s 翻完没找到，换下一个（不打）", who)
             else:
                 log.info("[打人] %s 不在本页名单，换下一个（不打）", who)
             break
@@ -1833,13 +1948,25 @@ def scan_due(last, gap, now=None) -> bool:
 
 
 def next_clear_target(found, priority, seen, me="", prefer=None):
-    """下一场打谁。跳过自己和这场已经处理过的人，其余仍按优先级。"""
+    """下一场打谁。跳过自己和这场已经处理过的人，其余仍按优先级。
+
+    prefer 里 only_officer 为真时只打官员。优先级是负数的人仍先打，那是正在打队员的。
+    """
     me = str(me or "")
     seen = seen or set()
+    only_officer = bool((prefer or {}).get("only_officer"))
+    priority = priority or {}
     for page, player in order_clear_targets(found, priority, prefer):
         uid = str((player or {}).get("uid") or "").strip()
         if not uid or uid == me or uid in seen:
             continue
+        if only_officer and not clear_officer(player):
+            try:
+                rank = int(priority.get(uid))
+            except (TypeError, ValueError):
+                rank = None
+            if rank is None or rank >= 0:
+                continue
         return page, player
     return None
 
@@ -1852,7 +1979,8 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
 
     给定 pages 时只扫这一段。出手后的冷却由攻打号自己再扫同一段页，
     扫完还没到点就把剩余时间睡完。scan_sec 大于 0 时，两次扫页至少隔这么多秒。
-    新出现的人按优先级接着打。prefer 勾了 VIP 或官员时，名单以外的这类人先打。"""
+    新出现的人按优先级接着打。prefer 勾了 VIP 或官员时，名单以外的这类人先打。
+    only_officer 为真时只打官员，本页没有就翻到下一页，直到这座城翻完。"""
     from . import citydb
 
     conf = (config.get("国战", {}) or {})
@@ -1913,6 +2041,7 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
             scan_gap = 0
         if not isinstance(prefer, dict):
             prefer = {}
+        officer_only = bool(prefer.get("only_officer"))
         last_scan = 0.0
         if limited:
             start_page = max(0, int(pages[0]))
@@ -1956,7 +2085,8 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                 beat=beat, card_used=out["用卡"], until_down=True,
                 disp_name=p.get("name") or "", last_act=last_act,
                 page=page, cd_until=cd_until, cd_sec=cd_sec,
-                on_wait=_during_wait if limited else None)
+                on_wait=_during_wait if limited else None,
+                seek=officer_only)
             if one.get("last_act"):
                 last_act = one["last_act"]
             if one.get("cd_until"):
@@ -2112,7 +2242,9 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
             nonlocal scanned
             found = []
             known = set()
-            for page in range(start_page, end_page + 1):
+            page = start_page
+            last = end_page
+            while page <= last and page < max_pages:
                 if out["停止原因"]:
                     return False
                 kind, batch = _pull(page, strict)
@@ -2123,20 +2255,38 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                     return True
                 if kind == "end":
                     break
+                officers = 0
                 for p in batch:
                     uid = str(p.get("uid") or "").strip()
                     if not uid or uid == me or uid in known:
                         continue
                     known.add(uid)
+                    if officer_only and clear_officer(p):
+                        officers += 1
                     found.append((page, p))
                 if total is not None and len(found) >= int(total):
+                    if officer_only and officers == 0:
+                        log.info("[打人] 第 %d 页没有官员", page)
                     break
-                if len(batch) < 15:
+                short = len(batch) < page_size
+                if officer_only:
+                    if isinstance(total, int) and not isinstance(total, bool) and total > 0:
+                        last = max(last, (int(total) - 1) // page_size)
+                    elif not short and page >= last:
+                        last = page + 1
+                    more = (not short) and page < last
+                    if officers == 0:
+                        if more:
+                            log.info("[打人] 第 %d 页没有官员，翻到下一页", page)
+                        else:
+                            log.info("[打人] 第 %d 页没有官员", page)
+                if short:
                     log.info("[打人] 第 %d 页只有 %d 人，不满 15 人，后面不再翻",
                              page, len(batch))
                     break
-                if page < end_page:
+                if page < last:
                     _nap(0.5)
+                page += 1
             scanned = found
             return True
 
@@ -2180,6 +2330,9 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
             if _refresh(True) and not out["停止原因"]:
                 last_scan = time.time()
                 looked = False
+                if officer_only:
+                    log.info("[打人] 专门打官员，从第 %d 页起，这一页没有就翻下一页",
+                             start_page)
                 picked = [name for name, on in (("VIP", prefer.get("vip")),
                                                 ("官员", prefer.get("officer"))) if on]
                 if picked:
@@ -2202,7 +2355,10 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                     looked = False
                     tag = clear_type_tag(nxt[1], prefer)
                     who = str((nxt[1] or {}).get("uid") or "").strip()
-                    if tag and who not in (priority or {}):
+                    if officer_only and clear_officer(nxt[1]) and who not in (priority or {}):
+                        log.info("[打人] %s 是官员，专门打",
+                                 (nxt[1] or {}).get("name") or who)
+                    elif tag and who not in (priority or {}):
                         log.info("[打人] %s 是%s，按勾选先打",
                                  (nxt[1] or {}).get("name") or who, tag)
                     if _strike(nxt[0], nxt[1]) == "break":
@@ -2252,7 +2408,9 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                             break
                     _nap(0.4)
         if not out["停止原因"]:
-            if limited and not out["打过"]:
+            if officer_only and not out["打过"]:
+                out["停止原因"] = "这座城没有官员"
+            elif limited and not out["打过"]:
                 out["停止原因"] = "这几页没有可打的人"
             else:
                 out["停止原因"] = "这座城打完了" if out["打过"] else "这一页没有可打的人"
@@ -3350,6 +3508,8 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
             start, end = plan["pages"]
             gap = int(plan.get("scan_sec") or 0)
             extra = f"，扫页冷却 {gap} 秒" if gap > 0 else ""
+            if (plan.get("prefer") or {}).get("only_officer"):
+                extra += "，专门打官员，没有就翻页"
             log.info("[移动] 人在 %s，按清城配置打 %s %s 第 %d–%d 页%s",
                      out["走到"], target, tname, int(start) + 1, int(end) + 1, extra)
             fought = farm_city(rec, sock, config, target, sweep=True,
@@ -3361,7 +3521,8 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
             hit = fought.get("成功") or 0
             reason = fought.get("停止原因") or ""
             out["没打过"] = int(fought.get("失败") or 0) + int(fought.get("跳过") or 0)
-            if reason in ("这座城打完了", "这一页没有可打的人", "这几页没有可打的人"):
+            if reason in ("这座城打完了", "这一页没有可打的人", "这几页没有可打的人",
+                          "这座城没有官员"):
                 out["停止原因"] = "" if (fought.get("打过") or hit) else "这几页没有可打的人"
             elif any(k in reason for k in ("行动力", "遣返", "不相邻", "恢复卡", "位置变了", "已暂停", "编队", "已定时关闭", "被别人打败", "已手动关停")):
                 out["停止原因"] = reason

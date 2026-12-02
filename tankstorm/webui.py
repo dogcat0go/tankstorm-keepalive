@@ -190,6 +190,7 @@ def _user_out(user: dict) -> dict:
         "clear_priority": plan["priority"],
         "clear_prio_vip": bool(plan.get("prio_vip")),
         "clear_prio_officer": bool(plan.get("prio_officer")),
+        "clear_officer_only": bool(plan.get("officer_only")),
         "away_morale": int(plan.get("away_morale") if plan.get("away_morale") is not None else 100),
         "modo_cards": int(user.get("modo_cards") or 0),
         "region": int(user.get("region") or 0),
@@ -773,7 +774,6 @@ def _handler(config: dict):
                 if not user.get("admin"):
                     _json(self, 403, {"error": "只有管理员能用指挥测试"})
                     return
-                from urllib.parse import parse_qs, urlparse
                 from . import desk
                 q = parse_qs(urlparse(self.path).query)
                 _json(self, 200, desk.seats((q.get("team_id") or ["0"])[0]))
@@ -1344,7 +1344,8 @@ def _handler(config: dict):
                         data.get("scan_sec"), data.get("retreat_mode"),
                         data.get("retreat_hops"), data.get("retreat_city"),
                         data.get("retreat_fail"), data.get("away_morale"),
-                        data.get("prio_vip"), data.get("prio_officer"))
+                        data.get("prio_vip"), data.get("prio_officer"),
+                        data.get("officer_only"))
                     if why:
                         raise ValueError(why)
                     saved = citydb.user_by_token(_cookie_token(self)) or user
@@ -1906,13 +1907,19 @@ def _handler(config: dict):
                 self.send_header("Location", "/api/test")
                 self.end_headers()
                 return
+            elif path in ("/mark", "/mark/", "/mark.html"):
+                user = self._user()
+                if not user or not user.get("admin"):
+                    self.send_error(404)
+                    return
+                path = "/mark.html"
             rel = os.path.normpath(path.lstrip("/"))
             if rel.startswith(".."):
                 self.send_error(404)
                 return
             full = os.path.join(_DIST, rel)
             if not os.path.isfile(full):
-                if path.startswith("/admin") or path.startswith("/pwd-lab") or path.startswith("/qr-lab") or path.startswith("/napcat"):
+                if path.startswith("/admin") or path.startswith("/pwd-lab") or path.startswith("/qr-lab") or path.startswith("/napcat") or path.startswith("/mark"):
                     self.send_error(404)
                     return
                 full = os.path.join(_DIST, "index.html")
@@ -1950,6 +1957,7 @@ def _announce(host, port, config):
         log.info("改订阅档：python3 web.py --set-tier 用户名 初级|中级|高级|高级pro。中级及以上可提交远程扫码攻打。自动索敌、自动锁敌和清城高级配置要高级或高级pro。活动助手和基地战只要高级pro。公会战役从初级就能用")
         log.info("扫描安排：python3 web.py --set-admin 用户名 开。该账号登录后打开 /admin。扫描安排和扫描号登录二维码都在「扫描号」一栏")
     log.info("密码登录测试页：/pwd-lab（只要管理员。独立票据，不绑攻打号）")
+    log.info("截图显形：/mark（只要管理员。把手机或电脑截图放进去，用蓝色掩膜读出账号）")
     log.info("攻打号 NapCat 测试：/api/test（只要管理员。登录二维码和 get_cookies，不收发消息）")
     log.info("给攻打号起 NapCat：python3 web.py --napcat QQ号。一台容器一个号，地址和 Token 写入 config.local.json")
     log.info("软件授时：登录后 POST /api/clock，正文 mono_ms 为单调计时毫秒，返回会员剩余时间")
