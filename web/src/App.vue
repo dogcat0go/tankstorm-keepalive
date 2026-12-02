@@ -81,6 +81,7 @@ const prioUid = ref("");
 const prioRank = ref("1");
 const prioVip = ref(false);
 const prioOfficer = ref(false);
+const officerOnly = ref(false);
 const modoCards = ref("0");
 const tab = ref("attack");
 const dailyQq = ref("");
@@ -1205,6 +1206,7 @@ function takeUser(user) {
   awayMorale.value = String(user.away_morale ?? 100);
   prioVip.value = !!user.clear_prio_vip;
   prioOfficer.value = !!user.clear_prio_officer;
+  officerOnly.value = !!user.clear_officer_only;
   clearRows.value = (user.clear_priority || []).map((row) => ({
     uid: String(row.uid),
     rank: String(row.rank),
@@ -1267,6 +1269,7 @@ async function saveClearPlan() {
     away_morale: awayMorale.value,
     prio_vip: prioVip.value,
     prio_officer: prioOfficer.value,
+    officer_only: officerOnly.value,
     priority: clearRows.value.map((row) => ({ uid: row.uid, rank: row.rank })),
   });
   if (data.user) takeUser(data.user);
@@ -2010,6 +2013,7 @@ onUnmounted(() => {
         v-model:prio-rank="prioRank"
         v-model:prio-vip="prioVip"
         v-model:prio-officer="prioOfficer"
+        v-model:officer-only="officerOnly"
         v-model:move-city="moveCity"
         v-model:clear-rows="clearRows"
         :me="me"
