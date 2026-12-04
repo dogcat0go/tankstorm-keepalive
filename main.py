@@ -62,6 +62,8 @@
   python main.py --donate                     捐献献礼徽章
   python main.py --tribute                    一键献礼：宝箱、修复卡、徽章宝箱、捐献、清理背包
   python main.py --strike                     精准打击打一下
+  python main.py --guild-active               领取公会活跃里能领的档
+  python main.py --drop 10001                 摧毁背包里的布防图
   python main.py --soul-reset 3               清空破阵的技能，消耗 1 个技能重置令
   python main.py --soul-roll 3 1              破阵第 1 格抽一次技能
 """
@@ -501,6 +503,12 @@ def main() -> int:
     g4.add_argument("--strike", action="store_true",
                     help="连上后打开精准打击并打一下再退出。"
                          "只发 type=1，不带奖励编号")
+    g4.add_argument("--guild-active", action="store_true",
+                    help="连上后打开公会活跃，把可领的档领完再退出。"
+                         "type=350 开面板，type=351 从低档往高档领。不参加公会任务")
+    g4.add_argument("--drop", type=int, metavar="物品",
+                    help="连上后把背包里的这一种物品全部摧毁再退出。"
+                         "optType=1，一次最多 99 张。布防图是 10001")
     g4.add_argument("--soul-reset", type=int, metavar="军魂",
                     help="连上后清空这一本军魂的技能再退出。"
                          "军魂 1 不屈、2 无畏、3 破阵。"
@@ -535,6 +543,7 @@ def main() -> int:
                 args.capture, args.fund is not None, args.parts_fund,
                 args.pve is not None, args.draw, args.pick, args.lab50 is not None,
                 args.blast is not None, args.egg, args.strike,
+                args.guild_active, args.drop is not None,
                 args.wish is not None, args.gift, args.drop_repair,
                 args.train_book is not None, args.skill_book is not None,
                 args.stone is not None,
@@ -554,7 +563,8 @@ def main() -> int:
                               args.capture, args.fund is not None, args.parts_fund,
                               args.pve is not None, args.draw, args.pick, args.lab50 is not None,
                               args.blast is not None, args.egg, args.strike,
-                              args.soul_roll, args.soul_reset is not None)):
+                              args.guild_active, args.drop is not None,
+                args.soul_roll, args.soul_reset is not None)):
         log.error("订阅页面已和游戏分开。另开一个进程：python3 web.py")
         return 1
 
@@ -860,6 +870,15 @@ def main() -> int:
 
     if args.strike:
         return socket_keepalive.run_strike_once(qq, config)
+
+    if args.guild_active:
+        return socket_keepalive.run_guild_active_once(qq, config)
+
+    if args.drop is not None:
+        if args.drop <= 0:
+            log.error("物品编号不对")
+            return 1
+        return socket_keepalive.run_drop_once(qq, config, args.drop)
 
     if args.soul_reset is not None:
         return socket_keepalive.run_soul_reset_once(qq, config, args.soul_reset)

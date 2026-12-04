@@ -12,7 +12,7 @@ hjdz 能抓，是因为它自己的 WebEngine 窗口经 CDN 代理换上打过�
 ExternalInterface 把明文打到页面。大厅登不进去之后，这条链路改到本仓库：
 
   扫码登录（空间或大厅）→ 拿到 canvas_url
-  本机 HTTPS 代理冒充 redwar-cdn.sincetimes.com，投递钩子版 SWF
+  本机 HTTPS 代理只换 RedWar_*.swf，并记下 payorder.war。配置表直连 CDN
   flash_host（Qt WebEngine + pepflashplayer）打开 canvas_url
   钩子经 __pkt 上报，这里落盘并打印攻击相关字段。
   游戏窗口里 Ctrl+F8 给刚做的操作起名，按按下快捷键的时刻写进同一份日志。
@@ -35,11 +35,21 @@ import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
-from urllib.request import ProxyHandler, Request, build_opener
 
-# 空代理表才会绕过 Windows 里登记的 127.0.0.1:7892。
+import warnings
+
+warnings.filterwarnings("ignore", message=r"doesn't match a supported version")
+import requests
+from requests.adapters import HTTPAdapter
+
+# 空环境代理才会绕过 Windows 里登记的 127.0.0.1:7892。
 # 国内 CDN 走那条代理时，对端经常不回响应就断开。
-_direct = build_opener(ProxyHandler({}))
+# 必须用带连接池的 Session，不要退回每次 urlopen：进游戏要拉几百个配置表，
+# 每个文件新握手一次，会拖到几分钟才连上游戏服。
+_upstream = requests.Session()
+_upstream.trust_env = False
+_upstream.mount("https://", HTTPAdapter(
+    pool_connections=8, pool_maxsize=32, pool_block=True))
 
 from .log import get_logger
 from .paths import app_dir, bundled_dir, user_path
@@ -127,6 +137,16 @@ def run(qq, config: dict) -> int:
             "spki": spki,
             "flash": flash_dll.replace("\\", "/"),
             "pkt_url": f"http://127.0.0.1:{PKT_PORT}/pkt",
+            # 只拦主 SWF 和 payorder。整站 PROXY 时配置表也进这个进程转发。
+            "pac": (
+                "function FindProxyForURL(url,host){"
+                "var u=url.toLowerCase();var h=host.toLowerCase();"
+                f"if(h==\"{CDN_HOST}\"&&u.indexOf(\"redwar_\")>=0&&u.indexOf(\".swf\")>=0)"
+                f"return \"PROXY 127.0.0.1:{PROXY_PORT}\";"
+                f"if(h==\"{PAY_HOST}\"&&u.indexOf(\"payorder.war\")>=0)"
+                f"return \"PROXY 127.0.0.1:{PROXY_PORT}\";"
+                "return \"DIRECT\";}"
+            ),
         }, f, ensure_ascii=False, indent=1)
 
     log.info("保活是另一个窗口里的 py main.py --keepalive，在那个窗口 Ctrl+C 停")
@@ -455,9 +475,8 @@ def _hook_swf(pkt_dir, name, url) -> bool:
     src = os.path.join(pkt_dir, "orig_" + name)
     log.info("下载原版 %s", url)
     try:
-        req = Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with _direct.open(req, timeout=120) as r:
-            data = r.read()
+        data = _upstream.get(url, timeout=120, headers={
+            "User-Agent": "Mozilla/5.0"}).content
         if len(data) < 1_000_000:
             log.warning("不像主体 SWF（%d 字节），跳过 %s", len(data), name)
             return False
@@ -790,26 +809,29 @@ class _CdnProxy:
         url = f"https://{host}{path}"
         pay = "payorder.war" in path.split("?", 1)[0]
         try:
-            req = Request(url, headers={"Accept-Encoding": "identity",
-                                        "User-Agent": "Mozilla/5.0"})
-            with _direct.open(req, timeout=60) as r:
-                data = r.read()
-                ctype = r.headers.get("Content-Type", "application/octet-stream")
-                status = getattr(r, "status", 200)
+            r = _upstream.get(url, timeout=60, headers={"User-Agent": "Mozilla/5.0"})
+            data = r.content
+            ctype = r.headers.get("Content-Type") or "application/octet-stream"
+            status = r.status_code
         except Exception as exc:
             log.warning("转发失败 %s：%s", path[:80], exc)
-            _write_http(b, 502, {b"Content-Type": b"text/plain"},
-                        b"upstream error")
+            _write_http(b, 502, {
+                b"Content-Type": b"text/plain",
+                b"Cache-Control": b"no-store",
+            }, b"upstream error")
             return
         if int(status) != 200 and not path.lower().split("?", 1)[0].endswith(
                 (".png", ".jpg", ".jpeg", ".gif", ".mp3", ".webp")):
             log.debug("上游 %s %s%s", status, host, path[:140])
         if pay:
             _log_payorder(host, path, int(status), data)
-        _write_http(b, int(status), {
-            b"Content-Type": ctype.encode("latin-1", "replace"),
-            b"Cache-Control": b"no-store",
-        }, data)
+        # no-store 只加在钩子版 SWF 上。盖到这里，窗口的内存缓存会把配置表每次重下。
+        hdrs = {b"Content-Type": ctype.encode("latin-1", "replace")}
+        for name in ("Cache-Control", "ETag", "Last-Modified", "Expires"):
+            val = r.headers.get(name)
+            if val:
+                hdrs[name.encode("ascii")] = val.encode("latin-1", "replace")
+        _write_http(b, int(status), hdrs, data)
 
 
 class _Buf:

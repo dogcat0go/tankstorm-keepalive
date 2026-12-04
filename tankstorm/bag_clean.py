@@ -8,11 +8,14 @@ RceBagItemUse / 0440，optType=0。整叠一次发完，count 是背包里的数
 坦克研究宝箱 110071 分成 10087、10088。
 """
 
+import json
+import os
 import time
 
 from . import sender
 from .daily import (
-    _await_response, _beat, _nap, latest_card, note_bag_cards, raise_if_stopped,
+    _await_response, _beat, _nap, bag_counts, deliver_incoming, latest_card,
+    note_bag_cards, raise_if_stopped,
 )
 from .log import get_logger
 from .proto_encode import encode_message
@@ -38,6 +41,17 @@ CLEAN_ITEMS = (
 _ORDER = {item: i for i, (item, _name, _note, _opts) in enumerate(CLEAN_ITEMS)}
 _BY_ID = {item: (name, note, opts) for item, name, note, opts in CLEAN_ITEMS}
 
+# 2026-11-19 布防图：RceBagItemUse optType=1，槽位、物品号、整叠数量一次发完。
+# 2026-11-16 建筑修复卡也是 optType=1，客户端一次最多 99 张。
+DROP_ITEMS = (
+    (10001, "布防图", "整叠摧毁，不建造佯攻建筑"),
+    (10127, "建筑修复卡", "整叠摧毁，不修复建筑"),
+)
+_DROP_ORDER = {item: i for i, (item, _name, _note) in enumerate(DROP_ITEMS)}
+_DROP_BY_ID = {item: (name, note) for item, name, note in DROP_ITEMS}
+_DROP_BATCH = 99
+_NAMES = None
+
 
 def catalog():
     """给页面勾选。顺序就是使用顺序。"""
@@ -51,7 +65,18 @@ def default_ids():
     return [item for item, _name, _note, _opts in CLEAN_ITEMS]
 
 
-def normalize_ids(raw):
+def drop_catalog():
+    return [
+        {"id": item, "name": name, "note": note}
+        for item, name, note in DROP_ITEMS
+    ]
+
+
+def default_drop_ids():
+    return [item for item, _name, _note in DROP_ITEMS]
+
+
+def _normalize(raw, order):
     """收成目录顺序的物品号。不合法时返回 (None, 原因)。"""
     if isinstance(raw, str):
         raw = [part for part in raw.replace("，", ",").split(",") if part.strip()]
@@ -64,7 +89,7 @@ def normalize_ids(raw):
             item_id = int(str(item).strip())
         except (TypeError, ValueError):
             return None, "物品编号不对"
-        if item_id not in _ORDER:
+        if item_id not in order:
             return None, "没有这个物品"
         if item_id in seen:
             continue
@@ -72,8 +97,46 @@ def normalize_ids(raw):
         chosen.append(item_id)
     if not chosen:
         return None, "至少选一种物品"
-    chosen.sort(key=lambda item_id: _ORDER[item_id])
+    chosen.sort(key=lambda item_id: order[item_id])
     return chosen, ""
+
+
+def normalize_ids(raw):
+    return _normalize(raw, _ORDER)
+
+
+def normalize_drop_ids(raw):
+    return _normalize(raw, _DROP_ORDER)
+
+
+def _item_label(item_id):
+    global _NAMES
+    if _NAMES is None:
+        from .paths import bundled_dir
+        path = os.path.join(bundled_dir(), "web", "src", "items.json")
+        names = {}
+        try:
+            with open(path, encoding="utf-8") as f:
+                for row in json.load(f):
+                    if isinstance(row, list) and len(row) >= 2:
+                        names[int(row[0])] = str(row[1])
+        except (OSError, ValueError, TypeError):
+            names = {}
+        _NAMES = names
+    name = _NAMES.get(int(item_id))
+    return f"{name}（{item_id}）" if name else str(item_id)
+
+
+def gain_block(before, after):
+    """背包里新增加的物品。页面按「收益」展开。"""
+    lines = []
+    for item_id in sorted(set(before) | set(after)):
+        delta = int(after.get(item_id, 0)) - int(before.get(item_id, 0))
+        if delta > 0:
+            lines.append(f"{_item_label(item_id)} +{delta}")
+    if not lines:
+        return "收益\n没有物品"
+    return "收益\n" + "\n".join(lines)
 
 
 def _even(count, options):
@@ -116,12 +179,14 @@ def use_item(rec, sock, item_id, count, select_id=0, opt_type=0):
         _beat()
         try:
             sock.settimeout(0.3)
-            if not sock.recv(8192):
+            data = sock.recv(8192)
+            if not data:
                 break
         except TimeoutError:
             continue
         except OSError:
             break
+        deliver_incoming(data)
     return True, ""
 
 
@@ -132,6 +197,7 @@ def clean_bag(rec, sock, item_ids, on_progress=None):
         return False, why
     if latest_card(rec, ids[0]) is None:
         return False, "登录包里没有背包，没有使用"
+    before = bag_counts(rec)
     bits = []
     failed = False
     for item_id in ids:
@@ -177,7 +243,7 @@ def clean_bag(rec, sock, item_ids, on_progress=None):
             on_progress(f"{name} {have}")
         _nap(0.35)
     note_bag_cards(rec)
-    text = "，".join(bits)
+    text = "，".join(bits) + "\n" + gain_block(before, bag_counts(rec))
     if failed:
         return False, text
     return True, "成功：" + text
@@ -193,3 +259,78 @@ def daily_clean(rec, sock, config):
     if not switches.get("清理背包", False):
         return True, "成功：未开启清理背包，什么都没做"
     return clean_bag(rec, sock, default_ids())
+
+
+def _destroy_stack(rec, sock, item_id, name, on_progress=None):
+    """optType=1 摧毁这一叠。一次最多 99 张，和建筑修复卡、布防图的抓包一样。"""
+    found = latest_card(rec, item_id)
+    if found is None:
+        return False, "登录包里没有背包", 0
+    have = found[0]
+    if have <= 0:
+        return True, f"没有{name}", 0
+    done = 0
+    while have > 0:
+        raise_if_stopped()
+        batch = min(have, _DROP_BATCH)
+        ok, reason = use_item(rec, sock, item_id, batch, opt_type=1)
+        if not ok:
+            head = f"{name}已摧毁 {done} 张。" if done else ""
+            return False, head + reason, done
+        now = latest_card(rec, item_id)
+        left = 0 if not now else now[0]
+        if left >= have:
+            head = f"{name}已摧毁 {done} 张。" if done else ""
+            return False, head + f"数量 {have} 没有下降", done
+        done += have - left
+        have = left
+        if on_progress:
+            on_progress(f"{name} {done}")
+        _nap(0.3)
+    return True, f"{name}摧毁了 {done} 张", done
+
+
+def destroy_items(rec, sock, item_ids, on_progress=None):
+    """按勾选摧毁。背包里没有的跳过。"""
+    ids, why = normalize_drop_ids(item_ids)
+    if why:
+        return False, why
+    if latest_card(rec, ids[0]) is None:
+        return False, "登录包里没有背包，没有摧毁"
+    before = bag_counts(rec)
+    bits = []
+    failed = False
+    for item_id in ids:
+        raise_if_stopped()
+        name, _note = _DROP_BY_ID[item_id]
+        ok, text, _done = _destroy_stack(rec, sock, item_id, name, on_progress)
+        bits.append(text)
+        failed = failed or not ok
+        if not ok:
+            break
+    note_bag_cards(rec)
+    text = "，".join(bits) + "\n" + gain_block(before, bag_counts(rec))
+    if failed:
+        return False, text
+    return True, "成功：" + text
+
+
+def destroy_one(rec, sock, item_id):
+    """摧毁背包里的一种物品，不限页面名单。本地命令用。"""
+    try:
+        item_id = int(item_id)
+    except (TypeError, ValueError):
+        return False, "物品编号不对"
+    if item_id <= 0:
+        return False, "物品编号不对"
+    if latest_card(rec, item_id) is None:
+        return False, "登录包里没有背包，没有摧毁"
+    before = bag_counts(rec)
+    ok, text, _done = _destroy_stack(rec, sock, item_id, _item_label(item_id))
+    note_bag_cards(rec)
+    text += "\n" + gain_block(before, bag_counts(rec))
+    if not ok:
+        return False, text
+    if text.startswith("没有"):
+        return True, "成功：" + text
+    return True, "成功：" + text

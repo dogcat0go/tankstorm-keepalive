@@ -118,20 +118,25 @@ int main(int argc, char* argv[])
         return 2;
     }
 
-    QStringList hosts;
-    hosts << cdn;
-    const QJsonArray extra = cfg.value(QStringLiteral("extra_hosts")).toArray();
-    for (const QJsonValue& v : extra) {
-        const QString h = v.toString();
-        if (!h.isEmpty() && !hosts.contains(h)) hosts << h;
+    // live_capture 写好的 pac 只拦主 SWF 和 payorder。
+    // 按主机整站 PROXY 会把几百个配置表也拖进来，进游戏要几分钟。没有 pac 时才退回整站。
+    QString pac = cfg.value(QStringLiteral("pac")).toString();
+    if (pac.isEmpty()) {
+        QStringList hosts;
+        hosts << cdn;
+        const QJsonArray extra = cfg.value(QStringLiteral("extra_hosts")).toArray();
+        for (const QJsonValue& v : extra) {
+            const QString h = v.toString();
+            if (!h.isEmpty() && !hosts.contains(h)) hosts << h;
+        }
+        QStringList cond;
+        for (const QString& h : hosts)
+            cond << QStringLiteral("host==\"%1\"").arg(h);
+        pac = QStringLiteral(
+            "function FindProxyForURL(url,host){"
+            "if(%1)return \"PROXY 127.0.0.1:%2\";"
+            "return \"DIRECT\";}").arg(cond.join(QStringLiteral("||"))).arg(proxyPort);
     }
-    QStringList cond;
-    for (const QString& h : hosts)
-        cond << QStringLiteral("host==\"%1\"").arg(h);
-    const QString pac = QStringLiteral(
-        "function FindProxyForURL(url,host){"
-        "if(%1)return \"PROXY 127.0.0.1:%2\";"
-        "return \"DIRECT\";}").arg(cond.join(QStringLiteral("||"))).arg(proxyPort);
     QByteArray flags = "--disable-logging --log-level=3 --allow-outdated-plugins "
                        "--enable-plugins --allow-running-insecure-content";
     flags += " --ppapi-flash-path=\"" + QDir::toNativeSeparators(flash).toUtf8() + "\"";

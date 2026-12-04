@@ -236,12 +236,18 @@ def daily_join(rec, sock, config):
 # 对上等级后反复 type:203，npcID 用列表里的 baseid。回包是 type:251，紧跟着战报。
 # 体力是 thew（字段 44）。当前积分是 nowPersonMsg.point（字段 40 里的字段 1）。
 # 251 后面是战报。战报读完再发 type:208 回到战场，回到了才隔 6.5 秒打下一次。
-# 战报没完就发下一次 203，服务器不回 251。体力下降才算打上。不发 type:204 领奖。
+# 战报没完就发下一次 203，服务器不回 251。体力下降才算打上。
+# 进攻本身不领奖。领奖是另外两条：type:216 领战役奖励，type:204 领图纸。
 TYPE_CAMP_OPEN = 200
 TYPE_CAMP_ENTER = 208
 TYPE_CAMP_LIST = 217
 TYPE_CAMP_ATK = 203
 TYPE_CAMP_RET = 251
+TYPE_CAMP_REWARD = 216
+TYPE_CAMP_PRINT = 204
+# 2026-12-04 19:46:16 一键图纸把 3101 到 3119 各发一包。3120 往后这次没发。
+_PRINT_LO = 3101
+_PRINT_HI = 3119
 _CAMP_PAGES = 5
 
 
@@ -336,6 +342,111 @@ def peek_campaign(rec, sock):
              thew if thew is not None else "读不到",
              score if score is not None else "读不到")
     return True
+
+
+def _id_list(val):
+    if isinstance(val, bool) or val is None:
+        return []
+    if isinstance(val, int):
+        return [val]
+    if isinstance(val, list):
+        return [x for x in val if isinstance(x, int) and not isinstance(x, bool)]
+    return []
+
+
+def _enter_camp(sock, rec):
+    """打开并进入战场。回包用来读可领奖励。窗口外不发。"""
+    if not _camp_window():
+        return None, "不在周五 10:00 到周六 22:00（本机时间），不领"
+    opened = _wait(sock, rec, _send(sock, rec, TYPE_CAMP_OPEN,
+                                    _camp_fields(TYPE_CAMP_OPEN)),
+                   TYPE_CAMP_OPEN)
+    if not isinstance(opened, dict) or opened.get("ret") not in (0, None):
+        return None, "打不开公会战役，不领"
+    _nap(0.4)
+    entered = _wait(sock, rec, _send(sock, rec, TYPE_CAMP_ENTER,
+                                     _camp_fields(TYPE_CAMP_ENTER)),
+                    TYPE_CAMP_ENTER)
+    if not isinstance(entered, dict) or entered.get("ret") not in (0, None):
+        return None, "进不了战场，不领"
+    return entered, ""
+
+
+def claim_camp_reward(rec, sock):
+    """领取公会战役奖励。2026-12-04 19:45:54 抓包。
+
+    进战场后 field31 是 [{field1:档位, field2:0}]。field2 为 0 才领。
+    type:216，boxID 写档位，npcID 仍是 "0"。回包 field10040 把领过的档位累加上去。
+    """
+    panel, why = _enter_camp(sock, rec)
+    if panel is None:
+        return False, why
+    raw = panel.get("field31")
+    rows = raw if isinstance(raw, list) else ([raw] if isinstance(raw, dict) else [])
+    boxes = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        box = row.get("field1")
+        if isinstance(box, bool) or not isinstance(box, int) or box <= 0:
+            continue
+        if row.get("field2") == 0:
+            boxes.append(box)
+    if not boxes:
+        return True, "成功：没有可领的战役奖励"
+    done = []
+    for box in boxes:
+        raise_if_stopped()
+        fields = _camp_fields(TYPE_CAMP_REWARD)
+        fields[26] = ("int32", box)
+        got = _wait(sock, rec, _send(sock, rec, TYPE_CAMP_REWARD, fields),
+                    TYPE_CAMP_REWARD)
+        if not isinstance(got, dict):
+            head = ("已领 %s。" % "、".join(str(n) for n in done)) if done else ""
+            return False, head + "战役奖励 %s 没有回包" % box
+        if got.get("ret") not in (0, None):
+            head = ("已领 %s。" % "、".join(str(n) for n in done)) if done else ""
+            return False, head + "战役奖励 %s 被拒 ret=%s" % (box, got.get("ret"))
+        if box not in _id_list(got.get("field10040")):
+            head = ("已领 %s。" % "、".join(str(n) for n in done)) if done else ""
+            return False, head + "战役奖励 %s 回包没有记上" % box
+        done.append(box)
+        _nap(0.25)
+    return True, "成功：领了战役奖励 " + "、".join(str(n) for n in done)
+
+
+def claim_camp_print(rec, sock):
+    """领取公会战役图纸。2026-12-04 19:46:16 抓包。
+
+    type:204，boxID 是据点编号，npcID 仍是 "0"。回包 field34 把领过的据点累加上去。
+    已经在 field34 里的不再发。
+    """
+    panel, why = _enter_camp(sock, rec)
+    if panel is None:
+        return False, why
+    have = set(_id_list(panel.get("field34")))
+    todo = [n for n in range(_PRINT_LO, _PRINT_HI + 1) if n not in have]
+    if not todo:
+        return True, "成功：图纸都领过了"
+    done = []
+    for npc in todo:
+        raise_if_stopped()
+        fields = _camp_fields(TYPE_CAMP_PRINT)
+        fields[26] = ("int32", npc)
+        got = _wait(sock, rec, _send(sock, rec, TYPE_CAMP_PRINT, fields),
+                    TYPE_CAMP_PRINT)
+        if not isinstance(got, dict):
+            head = ("已领 %d 个。" % len(done)) if done else ""
+            return False, head + "据点 %s 的图纸没有回包" % npc
+        if got.get("ret") not in (0, None):
+            head = ("已领 %d 个。" % len(done)) if done else ""
+            return False, head + "据点 %s 的图纸被拒 ret=%s" % (npc, got.get("ret"))
+        if npc not in _id_list(got.get("field34")):
+            head = ("已领 %d 个。" % len(done)) if done else ""
+            return False, head + "据点 %s 的图纸回包没有记上" % npc
+        done.append(npc)
+        _nap(0.05)
+    return True, "成功：领了 %d 个据点的图纸" % len(done)
 
 
 def daily_campaign(rec, sock, config):
@@ -1096,13 +1207,26 @@ def _flag_list(val):
     return []
 
 
-def _guild_activity(sock, rec):
-    """公会活跃。2026-11-06 22:16 抓包。
+def _activity_msg(panel):
+    """活跃奖励。2026-12-04 对照表没把这块对上，解码落在 field10034。
 
-    type=350 开面板。可领是 [1,1,1,1,0]，已领是 [0,0,0,0,0]。
-    type=351 从高档往低档领：3、2、1，第 0 档不写档位。
-    档位是本项目第 30 号，2026102901 线上是第 19 号。
-    领完已领变成 [1,1,1,1,0]，ret=0。第 5 档可领是 0，不发。
+    field4 是可领，field3 是已领。旧包仍可能写在 atvQstMsg 上。
+    """
+    if not isinstance(panel, dict):
+        return None
+    for key in ("field10034", "atvQstMsg"):
+        msg = panel.get(key)
+        if isinstance(msg, dict) and ("field4" in msg or "field3" in msg):
+            return msg
+    return None
+
+
+def _guild_activity(sock, rec):
+    """公会活跃。2026-12-04 19:46:47 抓包。
+
+    type=350 开面板，字段集仍是 type 加 6 个 0。可领 [1,1,1,1,0]，已领 [0,0,0,0,0]。
+    type=351 从低档往高档领：第 0 档不写档位，接着写 1、2、3。第 5 档可领是 0，不发。
+    档位是本项目第 30 号。领一档，已领就从左边置 1。
     """
     fields = _fields(_ACT_OPEN)
     before = rec.seq_mark() if rec else 0
@@ -1110,13 +1234,13 @@ def _guild_activity(sock, rec):
     panel = _wait(sock, rec, before, _ACT_OPEN)
     if not isinstance(panel, dict):
         return False, "失败：没收到公会活跃"
-    msg = panel.get("atvQstMsg")
+    msg = _activity_msg(panel)
     if not isinstance(msg, dict):
         return False, "失败：公会活跃面板没有奖励"
     ready = _flag_list(msg.get("field4"))
     got_flags = _flag_list(msg.get("field3"))
     claimed = []
-    for i in range(len(ready) - 1, -1, -1):
+    for i in range(len(ready)):
         raise_if_stopped()
         if ready[i] != 1:
             continue
@@ -1139,6 +1263,11 @@ def _guild_activity(sock, rec):
     if not claimed:
         return True, "公会活跃没有可领的"
     return True, "公会活跃领了第 %s 档" % "、".join(str(n) for n in claimed)
+
+
+def claim_activity(rec, sock):
+    """只领公会活跃。不参加、不领公会任务。"""
+    return _guild_activity(sock, rec)
 
 
 def claim_guild_rewards(rec, sock):

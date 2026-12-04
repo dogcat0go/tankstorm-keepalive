@@ -34,9 +34,9 @@ package pkt
          report("out",param1,param2);
       }
       
-      public static function reportIn(param1:*) : void
+      public static function reportIn(param1:*, param2:ByteArray) : void
       {
-         report("in",param1,null);
+         report("in",param1,param2);
       }
       
       public static function reportPay(param1:String) : void
@@ -297,10 +297,6 @@ package pkt
          var _loc5_:int = 0;
          var _loc6_:ByteArray = null;
          _loc5_ = param1.length;
-         if(_loc5_ > 64)
-         {
-            _loc5_ = 64;
-         }
          if(_loc5_ <= 0)
          {
             return "";
@@ -308,6 +304,7 @@ package pkt
          _loc6_ = new ByteArray();
          _loc6_.writeBytes(param1,0,_loc5_);
          _loc6_.position = 0;
+         var parts:Array = [];
          while(_loc6_.bytesAvailable)
          {
             _loc2_ = _loc6_.readUnsignedByte();
@@ -316,9 +313,9 @@ package pkt
             {
                _loc3_ = "0" + _loc3_;
             }
-            _loc4_ += _loc3_;
+            parts.push(_loc3_);
          }
-         return _loc4_;
+         return parts.join("");
       }
    }
 }

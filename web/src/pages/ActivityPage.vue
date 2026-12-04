@@ -35,6 +35,7 @@ const props = defineProps({
   runFund: { type: Function, required: true },
   runFundCycle: { type: Function, required: true },
   runGuildCamp: { type: Function, required: true },
+  runCampClaim: { type: Function, required: true },
   runStrike: { type: Function, required: true },
   runEgg: { type: Function, required: true },
   runWish: { type: Function, required: true },
@@ -105,6 +106,8 @@ onMounted(() => {
 
 const guildTask = computed(() => props.tasks.find((it) => it.key === "公会战役") || null);
 const campJob = computed(() => props.jobs.find((it) => it.kind === "guild_camp") || null);
+const rewardJob = computed(() => props.jobs.find((it) => it.kind === "camp_reward") || null);
+const printJob = computed(() => props.jobs.find((it) => it.kind === "camp_print") || null);
 const strikeJob = computed(() => props.jobs.find((it) => it.kind === "strike") || null);
 const eggJob = computed(() => props.jobs.find((it) => it.kind === "egg") || null);
 const wishJob = computed(() => props.jobs.find((it) => it.kind === "wish") || null);
@@ -251,11 +254,15 @@ function occupyText(occ) {
         <label>等级<input v-model="guildLevel" class="mins" inputmode="numeric" required /></label>
         <button type="submit">保存</button>
         <button type="button" @click="runGuildCamp().catch((e) => showErr(e.message))">进攻</button>
+        <button type="button" @click="runCampClaim('camp_reward').catch((e) => showErr(e.message))">领奖励</button>
+        <button type="button" @click="runCampClaim('camp_print').catch((e) => showErr(e.message))">领图纸</button>
       </form>
       <p v-if="note" class="muted">{{ note }}</p>
       <p v-if="campJob">{{ campJob.status }} {{ campJob.detail }}<button v-if="campJob.status === '排队' || campJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(campJob).catch((e) => showErr(e.message))">关停</button></p>
+      <p v-if="rewardJob">战役奖励 {{ rewardJob.status }} {{ rewardJob.detail }}<button v-if="rewardJob.status === '排队' || rewardJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(rewardJob).catch((e) => showErr(e.message))">关停</button></p>
+      <p v-if="printJob">图纸 {{ printJob.status }} {{ printJob.detail }}<button v-if="printJob.status === '排队' || printJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(printJob).catch((e) => showErr(e.message))">关停</button></p>
       <p>体力 {{ liveText(thew) }} · 当前积分 {{ liveText(score) }}</p>
-      <p class="muted">进入这个页面会读一次体力和当前积分。只在周五 10:00 到周六 22:00（本机时间）进攻。点进攻就按体力打这一轮，不用等整轮日常。同一等级一直打，直到体力不够、体力不再下降或被拒绝。不领奖。等级记在这个登录账号上，没改过就用配置里的等级。</p>
+      <p class="muted">进入这个页面会读一次体力和当前积分。只在周五 10:00 到周六 22:00（本机时间）进攻和领奖。点进攻就按体力打这一轮，不用等整轮日常。同一等级一直打，直到体力不够、体力不再下降或被拒绝。领奖励、领图纸单独发，不跟在进攻后面。等级记在这个登录账号上，没改过就用配置里的等级。</p>
     </details>
     <details class="campaign-box">
       <summary>军事演习</summary>

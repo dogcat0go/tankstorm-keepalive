@@ -3013,6 +3013,16 @@ def _run_one_daily(rec, sock, config, beater, job) -> None:
                         on_progress=_show)
                     _show(why)
                     citydb.finish_daily_job(job["id"], "done" if ok else "failed", why)
+            elif kind == "camp_reward":
+                from . import guild
+                ok, why = guild.claim_camp_reward(rec, sock)
+                _show(why)
+                citydb.finish_daily_job(job["id"], "done" if ok else "failed", why)
+            elif kind == "camp_print":
+                from . import guild
+                ok, why = guild.claim_camp_print(rec, sock)
+                _show(why)
+                citydb.finish_daily_job(job["id"], "done" if ok else "failed", why)
             elif kind == "guild_camp":
                 from . import guild
                 if not citydb.guild_camp_friday_fresh(params):
@@ -3139,6 +3149,15 @@ def _run_one_daily(rec, sock, config, beater, job) -> None:
                     return
                 from . import bag_clean
                 ok, why = bag_clean.clean_bag(
+                    rec, sock, params.get("ids") or [], on_progress=_show)
+                _show(why)
+                citydb.finish_daily_job(job["id"], "done" if ok else "failed", why)
+            elif kind == "drop":
+                if not citydb.base_tier(citydb.user_tier(job.get("user_id") or 0)):
+                    citydb.finish_daily_job(job["id"], "failed", "基地战需要高级pro订阅")
+                    return
+                from . import bag_clean
+                ok, why = bag_clean.destroy_items(
                     rec, sock, params.get("ids") or [], on_progress=_show)
                 _show(why)
                 citydb.finish_daily_job(job["id"], "done" if ok else "failed", why)
@@ -3275,18 +3294,18 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
     desk_told = ""
     side_kinds = (
         "blast", "factory",
-        "daily", "pve", "fund", "guild_camp", "guild_claim", "strike", "egg", "wargame",
+        "daily", "pve", "fund", "guild_camp", "camp_reward", "camp_print", "guild_claim", "strike", "egg", "wargame",
         "arena", "world",
         "wish", "gift", "repair_drop", "soul", "badge", "donate", "tribute",
         "train_book", "skill_book", "stone",
-        "chest", "cards", "clean",
+        "chest", "cards", "clean", "drop",
         "haoyin", "admiral", "admiral10", "agent10", "box_mid", "box_high",
         "pick_general", "pick_staff", "pick_lab", "pick_auto", "lab50", "lab10", "plant50", "auto50",
         "blueprint",
     )
 
     def _lane_for(kind):
-        if kind in ("daily", "pve", "fund", "guild_camp", "guild_claim", "strike", "egg", "wargame",
+        if kind in ("daily", "pve", "fund", "guild_camp", "camp_reward", "camp_print", "guild_claim", "strike", "egg", "wargame",
                     "arena", "world",
                     "wish", "gift", "repair_drop", "soul", "badge", "donate", "tribute",
                     "train_book", "skill_book", "stone", "chest", "blueprint"):
@@ -4986,6 +5005,32 @@ def run_soul_reset_once(qq, config: dict, soul: int) -> int:
 def run_soul_roll_once(qq, config: dict, soul: int, slot: int) -> int:
     """连一次，对指定军魂的一格发 type=3。扣 100 军魂点，不扣技能重置令。"""
     return _soul_opt_once(qq, config, soul, 3, slot)
+
+
+def run_guild_active_once(qq, config: dict) -> int:
+    """连一次，只领公会活跃可领的档，看回包后退出。"""
+    from . import guild
+
+    def _work(rec, sock, spec, ctx, beater):
+        ok, why = guild.claim_activity(rec, sock)
+        log.info("[公会活跃] %s", why)
+        log.info("任务执行期间共发心跳 %d 次", beater.count)
+        return 0 if ok else 1
+
+    return _connect_and(qq, config, _work)
+
+
+def run_drop_once(qq, config: dict, item_id: int) -> int:
+    """连一次，把背包里的这一种物品摧毁，看回包后退出。"""
+    from . import bag_clean
+
+    def _work(rec, sock, spec, ctx, beater):
+        ok, why = bag_clean.destroy_one(rec, sock, item_id)
+        log.info("[摧毁物品] %s", why)
+        log.info("任务执行期间共发心跳 %d 次", beater.count)
+        return 0 if ok else 1
+
+    return _connect_and(qq, config, _work)
 
 
 def run_strike_once(qq, config: dict) -> int:

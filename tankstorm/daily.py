@@ -225,6 +225,13 @@ def _socket_raw(sock):
     return raw
 
 
+def deliver_incoming(data) -> None:
+    """把读到的字节交给当前会话。丢掉的话，背包数量不会更新。"""
+    fn = getattr(_sock_local, "on_recv", None)
+    if data and fn is not None:
+        fn(data)
+
+
 def _drain_incoming() -> None:
     """把已经到的包读完。超级强攻靠这次读取才会走拒绝。
 
@@ -1871,7 +1878,9 @@ TASKS = [
                "discountType 都显式写 0。基地 10001 的 useItemID、useItemCnt 也写 0，"
                "免费次数 3→2→1→0。中级 10002 上报配件卡 10005 的槽位和数量，"
                "高级 10003 上报实验室探索卡 10006 的槽位和数量，credit 仍是 0，不扣卡。"
-               "回包 ret=0，leftFreeCnt 是这一档剩余，itemID 是掉落。leftTime 不是冷却闸门",
+               "2026-12-04 19:45 中级又抓了一次：sceneID=10002，四个 0 没变，"
+               "useItemID 是槽位、useItemCnt 是身上张数。回包 ret=0，这一档 leftFreeCnt 从 1 变成 0。"
+               "回包 leftFreeCnt 是这一档剩余，itemID 是掉落。leftTime 不是冷却闸门",
        max_per_day=5,
        prelude=[("0437", {1: ("int32", 1)})],
        gate=Gate("RseWPCBaseOpen", "leftFreeCnt"),
@@ -1998,7 +2007,8 @@ TASKS = [
        "2026-10-24：type:200 打开，type:208 进战场，type:217 读据点等级。"
        "对上「公会战役.敌方等级」后反复 type:203，直到体力不够、体力不再下降或被拒绝。"
        "体力读 thew，当前积分读 nowPersonMsg.point。一轮打完算一次。"
-       "只在周五 10:00 到周六 22:00（本机时间）。不领奖、不刷新。"
+       "只在周五 10:00 到周六 22:00（本机时间）。进攻不领奖。"
+       "战役奖励是 type:216，图纸是 type:204，在页面上单独领。"
        "周五北京时间 10:10，开关开着并且游戏还连着的号自动排一次，每个号一周一次。没连上的不拉起来",
        runner=lambda rec, sock, config: __import__(
            "tankstorm.guild", fromlist=["daily_campaign"]
@@ -2027,7 +2037,7 @@ TASKS = [
        "次数是面板上的今日参与任务次数，身上的任务已经算在里面。"
        "到了 5 个，能领奖才领，没有可领的就不发。领奖不增加次数，也不看勾选。"
        "活跃任务另算，不进这 5 个。付费刷新不发。"
-       "公会活跃 type=350 开面板、type=351 按档领",
+       "公会活跃 type=350 开面板、type=351 从低档往高档领。奖励在 field10034",
        max_per_day=5,
        cooldown_sec=3600,
        counts_itself=True,
@@ -3380,7 +3390,7 @@ def _draw_slot(rec, item_id):
 
 
 _WATCH_CARDS = (
-    (10020, "general"), (10107, "staff"), (10006, "lab"),
+    (10020, "general"), (10107, "staff"), (10006, "lab"), (10005, "plant"),
     (10116, "auto"), (10061, "drink"), (10095, "agent"),
     (110011, "recruit"), (110015, "explore"),
 )
@@ -3439,6 +3449,30 @@ def _item_rows(data):
             if any("itemID" in row or "field2" in row for row in value):
                 found.extend(value)
     return found
+
+
+def bag_counts(rec):
+    """最新一份背包里的物品号和张数。没收到背包就是空表。"""
+    one = (getattr(rec, "latest", {}) or {}).get("RseBagItemLst") if rec else None
+    data = one[1] if isinstance(one, tuple) and len(one) > 1 else one
+    counts = {}
+    if not isinstance(data, dict):
+        return counts
+    for row in _item_rows(data):
+        if not isinstance(row, dict):
+            continue
+        item_id = row.get("itemID")
+        if isinstance(item_id, bool) or not isinstance(item_id, int):
+            item_id = row.get("field2")
+        count = row.get("count")
+        if isinstance(count, bool) or not isinstance(count, int):
+            count = row.get("field4")
+        if isinstance(item_id, bool) or not isinstance(item_id, int):
+            continue
+        if isinstance(count, bool) or not isinstance(count, int):
+            continue
+        counts[item_id] = count
+    return counts
 
 
 def note_virtual_cards(rec) -> None:
@@ -3655,7 +3689,7 @@ def peek_eggs(rec, sock):
     got = _egg_open(rec, sock)
     if not isinstance(got, dict):
         return None
-    left = _one(got.get("moonCnt"))
+    left = _one(got.get("goldCardCnt"))
     if left is None:
         left = _egg_item(rec)
     if left is not None:
@@ -3664,18 +3698,19 @@ def peek_eggs(rec, sock):
 
 
 def egg_probe(rec, sock, on_progress=None):
-    """把剩余彩蛋砸完。2026-11-05 19:35 抓包。
+    """把剩余彩蛋砸完。2026-11-20 22:03:29–22:03:45 抓包。
 
-    开面板 RceMoonOpen {type:0, activeFlag:4}，moonCnt 是面板上的剩余。
-    砸一下 RceMoonStake {nStakeCnt:1, activeFlag:4}。
-    每砸一下消耗 1 个物品 10015。砸完再开一次面板，按新的剩余接着砸，
-    直到剩余变成 0。面板数字不降、物品数量在降时，改按物品 10015 砸完。
+    开面板 RceMoonOpen {type:0, activeFlag:4}，goldCardCnt 是剩余。
+    砸一下 RceMoonStake {nStakeCnt:1, activeFlag:4}，回包 ret=0，
+    goldCardCnt 是砸完后的剩余。每砸一下消耗 1 个物品 10015。
+    moonCnt 是累计次数，不是剩余。面板数字不降、物品数量在降时，
+    改按物品 10015 砸完。
     """
     from . import citydb
     panel = peek_eggs(rec, sock)
     if not isinstance(panel, dict):
         return False, "失败：没打开砸彩蛋"
-    left = _one(panel.get("moonCnt"))
+    left = _one(panel.get("goldCardCnt"))
     item = _egg_item(rec)
     by_item = left is None
     if by_item:
@@ -3695,8 +3730,7 @@ def egg_probe(rec, sock, on_progress=None):
         if _one(got.get("ret")) not in (0, None):
             head = f"已砸 {done} 个。" if done else ""
             return False, head + f"被拒 ret={got.get('ret')}，剩余 {left}"
-        fresh = _egg_open(rec, sock)
-        now = _one(fresh.get("moonCnt")) if isinstance(fresh, dict) else None
+        now = _one(got.get("goldCardCnt"))
         now_item = _egg_item(rec)
         if not by_item and now is not None and now < left:
             left = now
@@ -4105,13 +4139,19 @@ def draw_probe(rec, sock, mode, count=1, on_progress=None, by_card=False):
     _nap(0.3)
     done = 0
     gained_all = 0
+    before_bag = bag_counts(rec)
+
+    def _with_gain(text):
+        from .bag_clean import gain_block
+        return text + "\n" + gain_block(before_bag, bag_counts(rec))
+
     while done < times:
         raise_if_stopped()
         item = _draw_slot(rec, item_id)
         have = 0 if not item else item[1]
         if not item or have < per:
             head = f"完成 {done}/{times}。" if done else ""
-            return False, f"{head}{card}只有 {have} 张，这次要 {per} 张，已停"
+            return False, _with_gain(f"{head}{card}只有 {have} 张，这次要 {per} 张，已停")
         if mode == "haoyin":
             sent = f"0402 type=2 item槽={item[0]}"
             got = _draw_send(rec, sock, "0402", {
@@ -4150,19 +4190,21 @@ def draw_probe(rec, sock, mode, count=1, on_progress=None, by_card=False):
             ok, why = _draw_done(title, sent, got, "")
         if not ok:
             head = f"完成 {done}/{times}。" if done else ""
-            return False, head + why
+            return False, _with_gain(head + why)
         done += 1
         deadline = time.time() + 0.8
         while time.time() < deadline:
             _beat()
             try:
                 sock.settimeout(0.3)
-                if not sock.recv(8192):
+                data = sock.recv(8192)
+                if not data:
                     break
             except TimeoutError:
                 continue
             except OSError:
                 break
+            deliver_incoming(data)
         left = _draw_slot(rec, item_id)
         remain = left[1] if left else "未知"
         note_bag_cards(rec)
@@ -4323,9 +4365,9 @@ def _explore_paid(rec, sock, times, scene, card, batch, title, lock, card_name,
         return False, "次数要是数字"
     if not 1 <= times <= 999:
         return False, "次数要在 1 到 999"
-    known = latest_card(rec, _LAB_CARD)
-    if known is not None and known[0] < _LAB_BATCH:
-        return False, _batch_short("实验室探索卡", known[0], _LAB_BATCH, 0, times)
+    known = latest_card(rec, card)
+    if known is not None and known[0] < batch:
+        return False, _batch_short(card_name, known[0], batch, 0, times)
     mark = rec.seq_mark()
     sender.send_frame(sock, "0437", encode_message(
         {1: ("int32", 1)}, omit_zero=False), rec.rc4_c2s)

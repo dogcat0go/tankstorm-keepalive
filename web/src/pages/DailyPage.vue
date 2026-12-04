@@ -42,6 +42,9 @@ const props = defineProps({
   guildLevelNote: { type: String, default: "" },
   saveGuildLevel: { type: Function, required: true },
   runGuildCamp: { type: Function, required: true },
+  runCampClaim: { type: Function, required: true },
+  rewardJob: { type: Object, default: null },
+  printJob: { type: Object, default: null },
 });
 
 function liveText(n) {
@@ -244,11 +247,15 @@ function toggleGuild(id, on) {
         <label>等级<input v-model="guildLevel" class="mins" inputmode="numeric" required /></label>
         <button type="submit">保存</button>
         <button type="button" @click="runGuildCamp().catch((e) => showErr(e.message))">进攻</button>
+        <button type="button" @click="runCampClaim('camp_reward').catch((e) => showErr(e.message))">领奖励</button>
+        <button type="button" @click="runCampClaim('camp_print').catch((e) => showErr(e.message))">领图纸</button>
       </form>
       <p v-if="guildLevelNote" class="muted">{{ guildLevelNote }}</p>
       <p v-if="campJob">{{ campJob.status }} {{ campJob.detail }}<button v-if="campJob.status === '排队' || campJob.status === '正在做'" type="button" class="ghost" @click="cancelDaily(campJob).catch((e) => showErr(e.message))">关停</button></p>
+      <p v-if="rewardJob">战役奖励 {{ rewardJob.status }} {{ rewardJob.detail }}<button v-if="rewardJob.status === '排队' || rewardJob.status === '正在做'" type="button" class="ghost" @click="cancelDaily(rewardJob).catch((e) => showErr(e.message))">关停</button></p>
+      <p v-if="printJob">图纸 {{ printJob.status }} {{ printJob.detail }}<button v-if="printJob.status === '排队' || printJob.status === '正在做'" type="button" class="ghost" @click="cancelDaily(printJob).catch((e) => showErr(e.message))">关停</button></p>
       <p>体力 {{ liveText(thew) }} · 当前积分 {{ liveText(score) }}</p>
-      <p class="muted">进入这一页会读一次体力和当前积分。只在周五 10:00 到周六 22:00（本机时间）进攻。点进攻就按体力打这一轮。同一等级一直打，直到体力不够、体力不再下降或被拒绝。不领奖。等级记在这个登录账号上。</p>
+      <p class="muted">进入这一页会读一次体力和当前积分。只在周五 10:00 到周六 22:00（本机时间）进攻和领奖。点进攻就按体力打这一轮。同一等级一直打，直到体力不够、体力不再下降或被拒绝。领奖励、领图纸单独发，不跟在进攻后面。等级记在这个登录账号上。</p>
     </details>
     <div class="lock-row">
       <h2>最近执行</h2>

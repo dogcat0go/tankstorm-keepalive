@@ -244,10 +244,17 @@ def patch_swf(src: str, dest: str) -> None:
         exc[mi] = _shift_exc(exc[mi], at, len(blob))
         stack[mi] = max(stack.get(mi, abc.body_pack[mi]["max_stack"]),
                         abc.body_pack[mi]["max_stack"] + 6)
-    _force_fund_buy(abc, code, exc)
-    _open_fund_buy(abc, code)
-    _arm_fund_click(abc, code, exc)
-    _log_payorder(abc, code, exc, stack, cls_mn, pay_mn, result_mn)
+    for step in (
+            lambda: _force_fund_buy(abc, code, exc),
+            lambda: _open_fund_buy(abc, code),
+            lambda: _arm_fund_click(abc, code, exc),
+            lambda: _log_payorder(abc, code, exc, stack, cls_mn, pay_mn, result_mn),
+    ):
+        try:
+            step()
+        except ValueError:
+            # 成长基金按钮形状变了也不要整份钩子失败，否则新 SWF 会透传原版，抓不到包。
+            pass
     new_abc = _rebuild(abc, code, exc, stack)
     _check(new_abc, send_mi, recv_mi)
     new_body = _swap_abc(body, blocks[main_i], new_abc)
@@ -510,9 +517,12 @@ def _recv_site(abc: ABC, cls_mn: int, meth_mn: int):
         if (msg["name"] != "getslot" or base["text"] != "getscopeobject 1"
                 or arg["name"] != "getslot"):
             continue
+        # 消息对象和 readExternal 用的字节数组都交给 reportIn。
+        # 只传对象时，进包的 raw 是空的，战报内部的 tick 写不进日志。
         blob = (bytes([0x60]) + _u30b(cls_mn)
                 + bytes([0x65, 0x01, 0x6C]) + _u30b(int(msg["ops"][0]))
-                + bytes([0x4F]) + _u30b(meth_mn) + _u30b(1))
+                + bytes([0x65, 0x01, 0x6C]) + _u30b(int(arg["ops"][0]))
+                + bytes([0x4F]) + _u30b(meth_mn) + _u30b(2))
         return mi, cur["end"], blob
     raise ValueError("收包方法里找不到 readExternal 之后的插入点")
 

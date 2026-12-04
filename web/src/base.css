@@ -314,6 +314,9 @@ table.daily-jobs td.reason {
   min-width: 12em;
   line-height: 1.45;
 }
+details.gain-fold { margin-top: 4px; }
+details.gain-fold > summary { cursor: pointer; width: fit-content; }
+details.gain-fold > div { white-space: pre-line; margin-top: 4px; }
 .job-float {
   position: fixed;
   right: 12px;

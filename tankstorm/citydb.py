@@ -129,6 +129,7 @@ CREATE TABLE IF NOT EXISTS app_user (
     storm_day       TEXT NOT NULL DEFAULT '',
     open_cards      TEXT NOT NULL DEFAULT '',
     clean_items     TEXT NOT NULL DEFAULT '',
+    drop_items      TEXT NOT NULL DEFAULT '',
     guide_seen      TEXT NOT NULL DEFAULT '',
     desk_test       INTEGER NOT NULL DEFAULT 0,
     created_at      TEXT NOT NULL
@@ -652,6 +653,10 @@ def connect(readonly=False, timeout=15):
             if ucols and "clean_items" not in ucols:
                 setup.execute(
                     "ALTER TABLE app_user ADD COLUMN clean_items TEXT NOT NULL DEFAULT ''")
+                setup.commit()
+            if ucols and "drop_items" not in ucols:
+                setup.execute(
+                    "ALTER TABLE app_user ADD COLUMN drop_items TEXT NOT NULL DEFAULT ''")
                 setup.commit()
             if ucols and "guide_seen" not in ucols:
                 setup.execute(
@@ -1681,7 +1686,7 @@ def reset_member_settings(user_id: int) -> str:
             "clear_retreat_fail=0, modo_cards=0, away_morale=100, "
             "clear_prio_vip=0, clear_prio_officer=0, clear_officer_only=0, daily_switch=NULL, "
             "daily_at='', daily_last='', modo_at='', modo_last='', off_at='', "
-            "open_cards='', clean_items='' "
+            "open_cards='', clean_items='', drop_items='' "
             "WHERE id=?",
             (user_id,))
         if cur.rowcount != 1:
@@ -6896,6 +6901,7 @@ DAILY_KIND_LABEL = {
     "factory": "战车工厂",
     "cards": "开资源卡",
     "clean": "清理背包",
+    "drop": "摧毁物品",
     "haoyin": "英雄豪饮",
     "admiral": "高级将领单抽",
     "admiral10": "高级将领十连",
@@ -6913,6 +6919,8 @@ DAILY_KIND_LABEL = {
     "blueprint": "国战图纸奖励",
     "chest": "国家宝箱",
     "guild_camp": "公会战役",
+    "camp_reward": "公会战役奖励",
+    "camp_print": "公会战役图纸",
     "guild_claim": "公会任务领奖",
     "strike": "精准打击",
     "egg": "欢乐砸彩蛋",
@@ -6931,14 +6939,14 @@ DAILY_KIND_LABEL = {
     "world": "超级争霸",
 }
 _BASE_LANE = (
-    "blast", "factory", "cards", "clean", "haoyin", "admiral", "admiral10", "agent10",
+    "blast", "factory", "cards", "clean", "drop", "haoyin", "admiral", "admiral10", "agent10",
     "box_mid", "box_high",
     "pick_general", "pick_staff", "pick_lab", "pick_auto", "lab50", "lab10", "plant50", "auto50",
 )
 _BASE_JOB_KINDS = _BASE_LANE
 # 活动助手页面上的执行记录，含成就拨款。日常任务的最近执行不带这些。
 _ACTIVITY_JOB_KINDS = (
-    "fund", "guild_camp", "strike", "egg", "wargame", "arena", "world",
+    "fund", "guild_camp", "camp_reward", "camp_print", "strike", "egg", "wargame", "arena", "world",
     "wish", "gift", "repair_drop", "soul", "badge", "donate", "tribute",
     "train_book", "skill_book", "stone",
 )
@@ -7363,7 +7371,7 @@ def enqueue_due_daily_jobs(guild_defaults=None) -> list:
                 continue
             waiting = conn.execute(
                 "SELECT COUNT(*) FROM daily_job "
-                "WHERE user_id=? AND kind IN ('daily','pve','fund','guild_camp','guild_claim','strike','egg','wargame') "
+                "WHERE user_id=? AND kind IN ('daily','pve','fund','guild_camp','camp_reward','camp_print','guild_claim','strike','egg','wargame') "
                 "AND status IN ('pending','running')",
                 (user_id,)).fetchone()[0]
             if int(waiting or 0) >= 3:
@@ -7635,7 +7643,7 @@ def enqueue_due_friday_guild_camp(defaults=None) -> list:
                 continue
             waiting = conn.execute(
                 "SELECT COUNT(*) FROM daily_job WHERE user_id=? "
-                "AND kind IN ('daily','pve','fund','guild_camp','guild_claim','strike','egg','wargame',"
+                "AND kind IN ('daily','pve','fund','guild_camp','camp_reward','camp_print','guild_claim','strike','egg','wargame',"
                 "'wish','gift','repair_drop','soul','badge','donate','tribute','train_book','skill_book','stone',"
                 "'arena','world') "
                 "AND status IN ('pending','running')",
@@ -7892,12 +7900,14 @@ def open_cards_of(user_id: int):
     return data if isinstance(data, list) else None
 
 
-def clean_items_of(user_id: int):
-    """这个账号勾选的清理物品。没存过返回 None，调用方用默认全选。"""
+def _saved_id_list(user_id: int, column: str):
+    """勾选过的物品号。没存过返回 None。column 只能是固定列名。"""
+    if column not in ("clean_items", "drop_items"):
+        return None
     conn = connect(readonly=True)
     try:
         row = conn.execute(
-            "SELECT IFNULL(clean_items,'') FROM app_user WHERE id=?",
+            f"SELECT IFNULL({column},'') FROM app_user WHERE id=?",
             (int(user_id),)).fetchone()
     finally:
         conn.close()
@@ -7913,15 +7923,16 @@ def clean_items_of(user_id: int):
     return data if isinstance(data, list) else None
 
 
-def set_clean_items(user_id: int, ids) -> str:
-    """记下要清理的物品。没有这个账号返回原因。"""
+def _store_id_list(user_id: int, column: str, ids) -> str:
+    if column not in ("clean_items", "drop_items"):
+        return "没有这个账号"
     user_id = int(user_id or 0)
     if user_id <= 0:
         return "没有这个账号"
     conn = connect()
     try:
         cur = conn.execute(
-            "UPDATE app_user SET clean_items=? WHERE id=?",
+            f"UPDATE app_user SET {column}=? WHERE id=?",
             (json.dumps(list(ids), ensure_ascii=False), user_id))
         conn.commit()
         if cur.rowcount != 1:
@@ -7929,6 +7940,26 @@ def set_clean_items(user_id: int, ids) -> str:
     finally:
         conn.close()
     return ""
+
+
+def clean_items_of(user_id: int):
+    """这个账号勾选的清理物品。没存过返回 None，调用方用默认全选。"""
+    return _saved_id_list(user_id, "clean_items")
+
+
+def set_clean_items(user_id: int, ids) -> str:
+    """记下要清理的物品。没有这个账号返回原因。"""
+    return _store_id_list(user_id, "clean_items", ids)
+
+
+def drop_items_of(user_id: int):
+    """这个账号勾选的摧毁物品。没存过返回 None。"""
+    return _saved_id_list(user_id, "drop_items")
+
+
+def set_drop_items(user_id: int, ids) -> str:
+    """记下要摧毁的物品。没有这个账号返回原因。"""
+    return _store_id_list(user_id, "drop_items", ids)
 
 
 def set_open_cards(user_id: int, ids) -> str:
@@ -8145,6 +8176,20 @@ def enqueue_daily_job(user_id: int, kind: str, params=None) -> str:
         if why:
             return why
         clean["ids"] = ids
+    elif kind == "drop":
+        from . import bag_clean
+        raw = params.get("ids")
+        if raw is None:
+            raw = drop_items_of(user_id)
+        if raw is None:
+            raw = bag_clean.default_drop_ids()
+        ids, why = bag_clean.normalize_drop_ids(raw)
+        if why:
+            return why
+        why = set_drop_items(user_id, ids)
+        if why:
+            return why
+        clean["ids"] = ids
     elif kind == "factory":
         from . import repair
         try:
@@ -8213,7 +8258,7 @@ def enqueue_daily_job(user_id: int, kind: str, params=None) -> str:
         else:
             waiting = conn.execute(
                 "SELECT COUNT(*) FROM daily_job WHERE user_id=? "
-                "AND kind IN ('daily','pve','fund','guild_camp','guild_claim','strike','egg','wargame','wish','gift','repair_drop','soul','badge','donate','tribute','train_book','skill_book','stone','arena','world') AND status IN ('pending','running')",
+                "AND kind IN ('daily','pve','fund','guild_camp','camp_reward','camp_print','guild_claim','strike','egg','wargame','wish','gift','repair_drop','soul','badge','donate','tribute','train_book','skill_book','stone','arena','world') AND status IN ('pending','running')",
                 (user_id,)).fetchone()[0]
         if int(waiting or 0) >= 3:
             return "还有没做完的，先等这几项"

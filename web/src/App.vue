@@ -12,6 +12,7 @@ import BasePage from "./pages/BasePage.vue";
 import WatchPage from "./pages/WatchPage.vue";
 import QqPage from "./pages/QqPage.vue";
 import ProfilePage from "./pages/ProfilePage.vue";
+import JobGain from "./components/JobGain.vue";
 import MarkdownDoc from "./components/MarkdownDoc.vue";
 import SquadPanel from "./components/SquadPanel.vue";
 import HiddenMark from "./components/HiddenMark.vue";
@@ -124,6 +125,8 @@ const baseCards = ref(emptyCards());
 const resourceCatalog = ref([]);
 const cleanCatalog = ref([]);
 const cleanItems = ref(null);
+const dropCatalog = ref([]);
+const dropItems = ref(null);
 const resourceCards = ref(null);
 const ask = ref("");
 let askDone = null;
@@ -459,6 +462,8 @@ async function refreshBase() {
     resourceCatalog.value = [];
     cleanCatalog.value = [];
     cleanItems.value = null;
+    dropCatalog.value = [];
+    dropItems.value = null;
     resourceCards.value = null;
     return;
   }
@@ -475,6 +480,8 @@ async function refreshBase() {
   resourceCards.value = data.resource_cards || null;
   cleanCatalog.value = data.clean_catalog || [];
   cleanItems.value = data.clean_items || null;
+  dropCatalog.value = data.drop_catalog || [];
+  dropItems.value = data.drop_items || null;
   applyEquipNote(data.equip_note || "", baseCards.value);
 }
 
@@ -518,6 +525,31 @@ async function saveCleanItems(ids) {
   return cleanItems.value;
 }
 
+async function saveDropItems(ids) {
+  showErr("", "base");
+  const data = await api("/api/base/drop-items", { ids });
+  dropItems.value = data.drop_items || ids;
+  return dropItems.value;
+}
+
+async function runDestroy(ids) {
+  showErr("", "base");
+  baseNote.value = "";
+  const wanted = new Set(ids || []);
+  const chosen = dropCatalog.value.filter((item) => wanted.has(item.id));
+  if (!chosen.length) throw new Error("至少选一种物品");
+  const ok = await confirmUse(
+    "摧毁：" + chosen.map((item) => item.name).join("、")
+      + "。按背包里的数量摧毁，一次最多 99 张。不使用。"
+  );
+  if (!ok) return;
+  await api("/api/base", { kind: "drop", ids: chosen.map((item) => item.id) });
+  dropItems.value = chosen.map((item) => item.id);
+  baseNote.value = "摧毁物品已交给绑定的攻打号";
+  await refreshBase();
+  await refreshAttacks();
+}
+
 async function runClean(ids) {
   showErr("", "base");
   baseNote.value = "";
@@ -546,7 +578,7 @@ async function runCards(ids) {
   const cards = chosen.filter((card) => !card.box);
   const parts = [];
   if (boxes.length) parts.push("先整叠打开" + boxes.map((card) => card.name).join("、") + "，变成对应的资源卡");
-  if (cards.length) parts.push("再按从小到大开" + cards.map((card) => card.name).join("、") + "，一次一张");
+  if (cards.length) parts.push("再按从小到大批量开" + cards.map((card) => card.name).join("、"));
   const ok = await confirmUse(
     parts.join("。") + "。某种没有，或这一张没开成，这种就停，换下一种。"
   );
@@ -691,6 +723,18 @@ async function runGuildCamp() {
   if (!ok) return;
   await api("/api/daily", { kind: "guild_camp" });
   guildLevelNote.value = "已交给绑定的攻打号";
+  await refreshDaily();
+  await refreshAttacks();
+}
+
+async function runCampClaim(kind) {
+  showErr("", tab.value === "daily" ? "daily" : "activity");
+  guildLevelNote.value = "";
+  const print = kind === "camp_print";
+  const ok = await confirmUse(print ? "领取公会战役图纸。" : "领取公会战役奖励。");
+  if (!ok) return;
+  await api("/api/daily", { kind });
+  guildLevelNote.value = print ? "图纸已交给绑定的攻打号" : "战役奖励已交给绑定的攻打号";
   await refreshDaily();
   await refreshAttacks();
 }
@@ -1854,7 +1898,7 @@ onUnmounted(() => {
       <div v-if="toolsOn && me.base_war && floatJobs.length && (tab === 'base' || tab === 'activity')" class="job-float" :class="{ 'is-collapsed': floatFolded }" :style="floatStyle">
         <header @pointerdown="dragFloat">任务状态</header>
         <div class="job-float-body">
-          <p v-for="it in floatJobs" :key="it.id">{{ it.lane === "base" ? "基地战" : "活动" }} {{ it.label }} {{ it.status }} {{ it.detail }}<button v-if="it.status === '排队' || it.status === '正在做'" type="button" class="ghost" @click="(it.lane === 'base' ? cancelBase(it) : cancelDaily(it)).catch((e) => showErr(e.message))">关停</button></p>
+          <p v-for="it in floatJobs" :key="it.id">{{ it.lane === "base" ? "基地战" : "活动" }} {{ it.label }} {{ it.status }} <JobGain :detail="it.detail" /><button v-if="it.status === '排队' || it.status === '正在做'" type="button" class="ghost" @click="(it.lane === 'base' ? cancelBase(it) : cancelDaily(it)).catch((e) => showErr(e.message))">关停</button></p>
         </div>
       </div>
       <el-menu v-if="toolsOn" class="page-nav" mode="horizontal" :ellipsis="false" :default-active="sideOn ? '' : tab" :key="tab" aria-label="功能" @select="pickTab">
@@ -1892,6 +1936,7 @@ onUnmounted(() => {
         :jobs="activityJobs"
         :cancel-job="cancelDaily"
         :run-guild-camp="runGuildCamp"
+        :run-camp-claim="runCampClaim"
         :daily-switching="dailySwitching"
         :note="guildLevelNote"
         :thew="guildThew"
@@ -1967,6 +2012,9 @@ onUnmounted(() => {
         :score="guildScore"
         :save-guild-level="saveGuildLevel"
         :run-guild-camp="runGuildCamp"
+        :run-camp-claim="runCampClaim"
+        :reward-job="activityJobs.find((it) => it.kind === 'camp_reward') || null"
+        :print-job="activityJobs.find((it) => it.kind === 'camp_print') || null"
       />
       <QqPage
         v-show="tab === 'qq'"
@@ -2103,6 +2151,8 @@ onUnmounted(() => {
         :resource-cards="resourceCards"
         :clean-catalog="cleanCatalog"
         :clean-items="cleanItems"
+        :drop-catalog="dropCatalog"
+        :drop-items="dropItems"
         :note="baseNote"
         :err="err"
         :err-at="errAt"
@@ -2113,6 +2163,8 @@ onUnmounted(() => {
         :save-resource-cards="saveResourceCards"
         :run-clean="runClean"
         :save-clean="saveCleanItems"
+        :run-drop="runDestroy"
+        :save-drop="saveDropItems"
         :run-draw="runDraw"
         :run-box="runBox"
         :run-pick="runPick"

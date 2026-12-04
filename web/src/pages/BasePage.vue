@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import FoldPart from "../components/FoldPart.vue";
+import JobGain from "../components/JobGain.vue";
 
 const count = defineModel("count", { type: String, required: true });
 const army = defineModel("army", { type: String, required: true });
@@ -34,6 +35,8 @@ const props = defineProps({
   resourceCards: { default: null },
   cleanCatalog: { type: Array, default: () => [] },
   cleanItems: { default: null },
+  dropCatalog: { type: Array, default: () => [] },
+  dropItems: { default: null },
   note: { type: String, default: "" },
   err: { type: String, default: "" },
   errAt: { type: String, default: "" },
@@ -43,10 +46,14 @@ const props = defineProps({
   saveResourceCards: { type: Function, required: true },
   runClean: { type: Function, required: true },
   saveClean: { type: Function, required: true },
+  runDrop: { type: Function, required: true },
+  saveDrop: { type: Function, required: true },
   runDraw: { type: Function, required: true },
   runBox: { type: Function, required: true },
   runPick: { type: Function, required: true },
   runLab50: { type: Function, required: true },
+  runLab10: { type: Function, required: true },
+  runPlant50: { type: Function, required: true },
   runAuto50: { type: Function, required: true },
   cancelJob: { type: Function, required: true },
   showErr: { type: Function, required: true },
@@ -58,8 +65,12 @@ const catalog = computed(() => props.resourceCatalog || []);
 const cleanPicked = ref([]);
 const cleanNote = ref("");
 const cleanList = computed(() => props.cleanCatalog || []);
+const dropPicked = ref([]);
+const dropNote = ref("");
+const dropList = computed(() => props.dropCatalog || []);
 let appliedCards = null;
 let appliedClean = null;
+let appliedDrop = null;
 
 watch(
   [() => (props.resourceCards == null ? null : props.resourceCards.map((id) => Number(id)).join(",")),
@@ -91,12 +102,31 @@ watch(
   { immediate: true },
 );
 
+watch(
+  [() => (props.dropItems == null ? null : props.dropItems.map((id) => Number(id)).join(",")),
+    () => dropList.value.map((item) => item.id).join(",")],
+  ([sig]) => {
+    if (sig == null) {
+      if (!dropPicked.value.length) dropPicked.value = dropList.value.map((item) => item.id);
+      return;
+    }
+    if (sig === appliedDrop) return;
+    appliedDrop = sig;
+    dropPicked.value = sig ? sig.split(",").map((id) => Number(id)) : [];
+  },
+  { immediate: true },
+);
+
 function cardOn(id) {
   return picked.value.includes(id);
 }
 
 function cleanOn(id) {
   return cleanPicked.value.includes(id);
+}
+
+function dropOn(id) {
+  return dropPicked.value.includes(id);
 }
 
 function toggleClean(id, on) {
@@ -113,6 +143,22 @@ async function saveCleanItems() {
   const saved = await props.saveClean(cleanPicked.value.slice());
   if (Array.isArray(saved)) cleanPicked.value = saved.map((id) => Number(id));
   cleanNote.value = "已保存。清理时按这个名单使用。";
+}
+
+function toggleDrop(id, on) {
+  dropNote.value = "";
+  const set = new Set(dropPicked.value);
+  if (on) set.add(id);
+  else set.delete(id);
+  dropPicked.value = dropList.value.filter((item) => set.has(item.id)).map((item) => item.id);
+}
+
+async function saveDropItems() {
+  dropNote.value = "";
+  if (!dropPicked.value.length) throw new Error("至少选一种物品");
+  const saved = await props.saveDrop(dropPicked.value.slice());
+  if (Array.isArray(saved)) dropPicked.value = saved.map((id) => Number(id));
+  dropNote.value = "已保存。摧毁时按这个名单。";
 }
 
 function toggleCard(id, on) {
@@ -216,7 +262,7 @@ function resText(n) {
             <button type="submit" class="ghost">保存</button>
             <span v-if="cardNote" class="muted">{{ cardNote }}</span>
           </form>
-          <p class="muted">资源箱整叠打开，每张变成金属卡和石油卡各 1 张，然后再按面额从小到大开勾上的资源卡。一次只开 1 张资源卡。某种没有，或者这一张没开成，这种就停，换下一种。保存后下次进来还是这份。</p>
+          <p class="muted">资源包整叠打开，每张变成金属卡和石油卡各 1 张。1000 万资源包打开后是 1000 万金属卡和 1000 万石油卡。然后再按面额从小到大开勾上的资源卡。同一种按仓库一次能吃下的张数批量开。某种没有，或这一批没开成，就减少张数再试，减到 1 张还不行，这种就停，换下一种。保存后下次进来还是这份。</p>
         </FoldPart>
         <FoldPart title="清理背包">
           <form class="lock-row" @submit.prevent="runClean(cleanPicked.slice()).catch((e) => showErr(e.message))">
@@ -233,7 +279,24 @@ function resText(n) {
             <button type="submit" class="ghost">保存</button>
             <span v-if="cleanNote" class="muted">{{ cleanNote }}</span>
           </form>
-          <p class="muted">勾上的按背包数量整叠使用。战略自选宝箱平均分成 10064、10065、10066、10067，坦克研究宝箱平均分成 10088、10087，余数给前面的选项。先开宝箱，再使用开出来的军魂卡。背包里没有的跳过。保存后下次进来还是这份。</p>
+          <p class="muted">勾上的按背包数量整叠使用。战略自选宝箱平均分成 10064、10065、10066、10067，坦克研究宝箱平均分成 10088、10087，余数给前面的选项。先开宝箱，再使用开出来的军魂卡。背包里没有的跳过。保存后下次进来还是这份。做完后，最近执行里的收益可以展开和收起。</p>
+        </FoldPart>
+        <FoldPart title="摧毁物品">
+          <form class="lock-row" @submit.prevent="runDrop(dropPicked.slice()).catch((e) => showErr(e.message))">
+            <span class="switch">摧毁勾选的物品</span>
+            <button type="submit">摧毁</button>
+          </form>
+          <div class="card-picks">
+            <label v-for="item in dropList" :key="item.id" class="choice">
+              <input type="checkbox" :checked="dropOn(item.id)" @change="toggleDrop(item.id, $event.target.checked)" />
+              {{ item.name }}
+            </label>
+          </div>
+          <form class="lock-row" @submit.prevent="saveDropItems().catch((e) => showErr(e.message))">
+            <button type="submit" class="ghost">保存</button>
+            <span v-if="dropNote" class="muted">{{ dropNote }}</span>
+          </form>
+          <p class="muted">勾上的按背包数量摧毁，一次最多 99 张。布防图不建造，建筑修复卡不修复。背包里没有的跳过。保存后下次进来还是这份。做完后，最近执行里的收益可以展开和收起。</p>
         </FoldPart>
         <FoldPart title="抽卡">
           <form class="lock-row" @submit.prevent="runDraw('haoyin', drinkCount).catch((e) => showErr(e.message))">
@@ -260,7 +323,7 @@ function resText(n) {
             <label>数量<input v-model="agentCount" class="mins" inputmode="numeric" required /></label>
             <button type="submit">抽取</button>
           </form>
-          <p class="muted">数量是要消耗的卡。豪饮用物品 10061，一张抽一次。高级将领用物品 10020，单抽一张一次。紫色特工令用物品 10095，十连一次用 10 个。十连按数量除以 10 向下取整。不够就停，并写出剩余张数。回包里会单独写出这次得到的紫色特工令个数。1 到 99999，十连至少 10 张。点下去会先确认卡和张数。</p>
+          <p class="muted">数量是要消耗的卡。豪饮用物品 10061，一张抽一次。高级将领用物品 10020，单抽一张一次。紫色特工令用物品 10095，十连一次用 10 个。十连按数量除以 10 向下取整。不够就停，并写出剩余张数。回包里会单独写出这次得到的紫色特工令个数。1 到 99999，十连至少 10 张。点下去会先确认卡和张数。做完后，最近执行里的收益可以展开和收起。</p>
         </FoldPart>
         <FoldPart title="补给箱">
           <form class="lock-row" @submit.prevent="runBox('box_mid', boxMidCount).catch((e) => showErr(e.message))">
@@ -379,7 +442,7 @@ function resText(n) {
             <tr v-for="it in jobs" :key="it.id">
               <td>{{ it.label }}</td>
               <td>{{ it.status }}<button v-if="it.status === '排队' || it.status === '正在做'" type="button" class="ghost" @click="cancelJob(it).catch((e) => showErr(e.message))">关停</button></td>
-              <td class="reason">{{ it.detail || "—" }}</td>
+              <td class="reason"><JobGain :detail="it.detail" /></td>
               <td>{{ it.created_at || "—" }}</td>
             </tr>
           </tbody>
