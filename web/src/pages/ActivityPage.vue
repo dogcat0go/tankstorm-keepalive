@@ -280,11 +280,23 @@ function rankText(n) {
   return `第 ${Math.trunc(num)} 名`;
 }
 
+function arenaKey(board) {
+  return arenaRows(board).map((row) => row.rank + ":" + row.uid).join(",");
+}
+
 watch(() => arenaUi.arena.query, () => {
   arenaUi.arena.page = 1;
   arenaUi.arena.text = "1";
 });
 watch(() => arenaUi.world.query, () => {
+  arenaUi.world.page = 1;
+  arenaUi.world.text = "1";
+});
+watch(() => arenaKey(props.arena), () => {
+  arenaUi.arena.page = 1;
+  arenaUi.arena.text = "1";
+});
+watch(() => arenaKey(props.worldArena), () => {
   arenaUi.world.page = 1;
   arenaUi.world.text = "1";
 });
@@ -407,7 +419,7 @@ function occupyText(occ) {
       <p v-if="sec.board.result">{{ sec.board.result }}</p>
       <BattleReport v-if="looseBattle(sec.board)" :battle="looseBattle(sec.board)" />
       <p>名次 {{ rankText(sec.board.rank) }} · 剩余次数 {{ liveText(sec.board.token) }} · 积分 {{ liveText(sec.board.score) }}</p>
-      <p class="muted">点刷新拉可挑战的人，按名次从高到低。写出名字。选一个人挑战，打完把结果写在上面。对战能读出来时，和军事演习一样写出双方剩余坦克、血量和耗时，简易战报和深度解析默认收着。打过的留在下面，最近 10 场。次数用完不发，不买次数。名单里没有的人不发。{{ sec.home }}日常里把剩余次数打完的那一项还在，这里是自己选一个人看这一场。</p>
+      <p class="muted">点刷新拉可挑战的人，按名次从高到低。写出名字。选一个人挑战，打完把结果写在上面。这一场打成了就按打完后的名次再拉一次名单，赢了看到的是前面那一批人；没打成则名单不动。对战能读出来时，和军事演习一样写出双方剩余坦克、血量和耗时，简易战报和深度解析默认收着。打过的留在下面，最近 10 场。次数用完不发，不买次数。名单里没有的人不发。{{ sec.home }}日常里把剩余次数打完的那一项还在，这里是自己选一个人看这一场。</p>
       <p v-if="!arenaRows(sec.board).length" class="muted">还没有名单。点刷新名单。</p>
       <p v-else-if="!arenaShown(sec).length" class="muted">这个筛选下没有人</p>
       <div v-else class="wide">

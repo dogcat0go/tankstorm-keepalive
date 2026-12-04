@@ -661,14 +661,24 @@ def _open_board(sock, rec, spec):
 
 
 def _collect(sock, rec, rank, country, spec):
-    me = _my_uid(rec)
+    rows = _load_rows(sock, rec, rank, country, spec)
+    return rows or [], _my_uid(rec)
+
+
+def _load_rows(sock, rec, rank, country, spec):
+    """按这个名次拉可挑战的人。没有回包返回 None，拉到了就是一份新名单。"""
     if rank is None:
-        return [], me
+        return []
+    since = rec.seq_mark() if rec else 0
     top = _at_top(rank)
     entries, names = rank_window(
         sock, rec, rank, country, behind_top=top,
         low=_top_low(rank) if top else 2, spec=spec)
-    return _rows_of(entries, names, me), me
+    latest = (getattr(rec, "latest", {}) or {}).get(spec["rse_rank"])
+    seq = latest[0] if isinstance(latest, tuple) and latest else 0
+    if not entries and seq <= since:
+        return None
+    return _rows_of(entries, names, _my_uid(rec))
 
 
 def _pack(rank, times, score, rows, data):
@@ -733,6 +743,7 @@ def fight_one(rec, sock, config, rank, uid, spec=None):
     hit = next((row for row in rows if row["uid"] == uid and row["rank"] == rank), None)
     if hit is None:
         return board, "这个人不在现在的名单里，没发", board.get("battle"), None
+    before_rows = rows
     before = board.get("battle")
     got = _fight(sock, rec, me, my_rank, (rank, uid), country, spec=spec)
     if not isinstance(got, dict):
@@ -742,15 +753,39 @@ def fight_one(rec, sock, config, rank, uid, spec=None):
     new_rank, new_left, new_score = _read_panel(fresh, spec)
     if new_left is None:
         return board, "打完读不到面板", before, None
-    fresh_rows, _me = _collect(sock, rec, new_rank if new_rank is not None else my_rank, country, spec)
-    board = _pack(new_rank if new_rank is not None else my_rank, new_left, new_score, fresh_rows, fresh)
     name = hit["name"] or uid
     if new_left >= times:
-        return board, "打 %s（名次 %s）没有消耗次数" % (name, rank), board.get("battle") or before, None
+        board = _pack(new_rank if new_rank is not None else my_rank, new_left, new_score, before_rows, fresh or data)
+        return board, "打 %s（名次 %s）没有消耗次数，名单还是刚才那份" % (name, rank), board.get("battle") or before, None
+    # 打成了名次才会变。名次还停在原处时再读一次面板，再用新名次拉名单。
+    if new_rank == my_rank:
+        _nap(0.6)
+        again = panel(sock, rec, spec=spec)
+        rank3, left3, score3 = _read_panel(again, spec)
+        if isinstance(again, dict):
+            fresh = again
+        if rank3 is not None:
+            new_rank = rank3
+        if left3 is not None:
+            new_left = left3
+        if score3 is not None:
+            new_score = score3
+    use_rank = new_rank if new_rank is not None else my_rank
+    fresh_rows = _load_rows(sock, rec, use_rank, country, spec)
+    if fresh_rows is None:
+        fresh_rows = before_rows
+        refreshed = False
+    else:
+        refreshed = True
+    board = _pack(use_rank, new_left, new_score, fresh_rows, fresh)
     won = new_rank is not None and (
         new_rank < my_rank or (_at_top(my_rank) and new_rank != my_rank))
     text = "打 %s（名次 %s）%s，自己名次 %s→%s，剩余 %s 次" % (
         name, rank, "胜" if won else "负", my_rank, new_rank, new_left)
+    if refreshed:
+        text += "。名单已按名次 %s 刷新，现在 %d 人" % (use_rank, len(fresh_rows))
+    else:
+        text += "。新名单没有拉到"
     battle = board.get("battle")
     if battle and battle != before:
         from . import wargame_battle
