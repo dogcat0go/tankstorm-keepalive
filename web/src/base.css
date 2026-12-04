@@ -43,7 +43,7 @@ span.switch { font-size: 15px; font-weight: 700; }
 .account-bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
 .account-bar .account-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 .account-bar .account-nav { display: flex; gap: 8px; align-items: center; }
-.profile-nav { display: flex; gap: 8px; margin: 0 0 16px; }
+.profile-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
 .profile-nav button.ghost.here { background: #e7e7e3; border-color: #1a1a1a; }
 .account-bar form.hold-set { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0; }
 .account-bar form.hold-set .err { margin: 0; }
@@ -293,8 +293,11 @@ form.campaign-line { margin: 0 0 10px; grid-template-columns: 1fr; }
 .guild-picked button.ghost.here { background: #e7e7e3; border-color: #1a1a1a; }
 table.daily-jobs th,
 table.daily-jobs td { white-space: nowrap; }
-table.fail-list button.ghost { margin-left: 0; padding: 4px 10px; }
 form.fail-one { margin-top: 8px; }
+.fail-rec { margin: 0 0 4px; }
+.fail-rec .wg-saved { margin: 12px 0 0; }
+.fail-rec p { margin: 0 0 4px; }
+.fail-rec button.ghost { margin-left: 8px; padding: 4px 10px; }
 table.daily-jobs button.ghost { margin-left: 8px; padding: 4px 10px; }
 table.wg { margin-top: 8px; min-width: 720px; }
 table.wg th, table.wg td { white-space: nowrap; }
