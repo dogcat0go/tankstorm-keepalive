@@ -189,6 +189,45 @@ def _id_set(rows: list) -> set:
     return found
 
 
+def _catalog_rows() -> list:
+    """已刷新的全表，再叠上随包全表。同一编号可以出现两次。"""
+    rows = []
+    items = _read_json(user_path(LIVE_NAME)).get("items")
+    if isinstance(items, list):
+        rows.extend(items)
+    try:
+        rows.extend(_read_list(_bundled_json("items.json")))
+    except (OSError, ValueError):
+        pass
+    return rows
+
+
+def newest_same_desc(anchor: int) -> int:
+    """和锚点名称、说明都相同的道具里，取编号最大的。
+
+    献礼换代会换编号，说明文字照抄。表里还没有锚点时就用锚点自己。
+    """
+    anchor = int(anchor)
+    name = desc = None
+    for row in _catalog_rows():
+        if isinstance(row, list) and len(row) >= 3 and str(row[0]).isdigit() and int(row[0]) == anchor:
+            name = str(row[1]).strip()
+            desc = " ".join(str(row[2]).split())
+            break
+    if not desc:
+        return anchor
+    best = anchor
+    for row in _catalog_rows():
+        if not isinstance(row, list) or len(row) < 3 or not str(row[0]).isdigit():
+            continue
+        if str(row[1]).strip() != name or " ".join(str(row[2]).split()) != desc:
+            continue
+        item_id = int(row[0])
+        if item_id > best:
+            best = item_id
+    return best
+
+
 def _bundled_ids() -> set:
     """随包全表。没有或读不出来就是空集。"""
     try:

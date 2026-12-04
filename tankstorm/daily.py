@@ -3853,8 +3853,10 @@ def donate_badge(rec, sock):
 
 
 def open_badge(rec, sock):
-    """打开献礼徽章宝箱 30157。槽位按清理背包从当前背包读。"""
-    return drain_item(rec, sock, 30157, 0, 999, "献礼徽章宝箱")
+    """打开献礼徽章宝箱。说明和 30157 相同的，用编号最大的那件。"""
+    from .items_catalog import newest_same_desc
+    item_id = newest_same_desc(30157)
+    return drain_item(rec, sock, item_id, 0, 999, f"献礼徽章宝箱 {item_id}")
 
 
 def tribute_pack(rec, sock, clean_ids=None, on_progress=None):
@@ -3915,8 +3917,13 @@ def drain_item(rec, sock, item_id, opt_type, batch, title):
 
 
 def open_gift(rec, sock):
-    """把背包里的献礼宝箱 30156 打开。2026-11-16 20:52 抓包，optType=0，一次最多 999。"""
-    return drain_item(rec, sock, 30156, 0, 999, "献礼宝箱")
+    """把背包里的献礼宝箱打开。说明和 30156 相同的，用编号最大的那件。
+
+    2026-11-16 抓包 optType=0，一次最多 999。12 月是 30250，说明文字没变。
+    """
+    from .items_catalog import newest_same_desc
+    item_id = newest_same_desc(30156)
+    return drain_item(rec, sock, item_id, 0, 999, f"献礼宝箱 {item_id}")
 
 
 def drop_repair(rec, sock):
