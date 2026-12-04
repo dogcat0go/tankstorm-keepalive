@@ -5461,6 +5461,125 @@ def wargame_live(user_id: int) -> dict:
     }
 
 
+def _arena_lane(lane: str) -> str:
+    return "worldarena" if str(lane or "") == "world" else "arena"
+
+
+def _arena_rows(raw) -> list:
+    rows = []
+    for row in raw or []:
+        if not isinstance(row, dict):
+            continue
+        uid = str(row.get("uid") or "").strip()
+        try:
+            rank = int(row.get("rank"))
+        except (TypeError, ValueError):
+            continue
+        if not uid or rank < 0 or rank > 1_000_000:
+            continue
+        rows.append({
+            "rank": rank,
+            "uid": uid[:64],
+            "name": str(row.get("name") or "")[:32],
+            "npc": bool(row.get("npc")),
+        })
+    return rows
+
+
+def _arena_fights(raw) -> list:
+    out = []
+    for row in raw or []:
+        if not isinstance(row, dict):
+            continue
+        battle = _clean_wargame_battle(row.get("battle"))
+        uid = str(row.get("uid") or "").strip()
+        if not uid or not battle:
+            continue
+        try:
+            rank = int(row.get("rank"))
+        except (TypeError, ValueError):
+            rank = -1
+        out.append({
+            "uid": uid[:64],
+            "name": str(row.get("name") or "")[:32],
+            "rank": rank if rank >= 0 else -1,
+            "at": str(row.get("at") or "")[:32],
+            "won": bool(row.get("won")),
+            "battle": battle,
+        })
+        if len(out) >= 10:
+            break
+    return out
+
+
+def note_arena(lane, board=None, result=None, battle=None, update_battle=False, fight=None) -> None:
+    """记下国家争霸或超级争霸的名单和最近对战。没绑攻打号就不写。"""
+    if not attack_context_user() and not attack_context_qq():
+        return
+    name = _mark_name(_arena_lane(lane))
+    try:
+        prev = json.loads(_signal_value(name) or "{}")
+    except ValueError:
+        prev = {}
+    if not isinstance(prev, dict):
+        prev = {}
+    if isinstance(board, dict):
+        prev["rows"] = _arena_rows(board.get("rows"))
+        token = board.get("token")
+        prev["token"] = token if isinstance(token, int) and not isinstance(token, bool) else None
+        rank = board.get("rank")
+        prev["rank"] = rank if isinstance(rank, int) and not isinstance(rank, bool) and rank >= 0 else None
+        score = board.get("score")
+        prev["score"] = score if isinstance(score, int) and not isinstance(score, bool) else None
+    if result is not None:
+        prev["result"] = " ".join(str(result or "").split())[:1200]
+    if update_battle:
+        prev["battle"] = _clean_wargame_battle(battle)
+    if isinstance(fight, dict) and fight.get("battle"):
+        item_battle = _clean_wargame_battle(fight.get("battle"))
+        uid = str(fight.get("uid") or "").strip()
+        if uid and item_battle:
+            try:
+                rank = int(fight.get("rank"))
+            except (TypeError, ValueError):
+                rank = -1
+            item = {
+                "uid": uid[:64],
+                "name": str(fight.get("name") or "")[:32],
+                "rank": rank if rank >= 0 else -1,
+                "at": beijing_ts(now_ts()),
+                "won": bool(fight.get("won")),
+                "battle": item_battle,
+            }
+            kept = [row for row in _arena_fights(prev.get("fights")) if row["uid"] != item["uid"] or row["at"] != item["at"]]
+            prev["fights"] = [item] + kept[:9]
+            prev["battle"] = item_battle
+    _upsert_signal(name, json.dumps(prev, ensure_ascii=False))
+
+
+def arena_live(user_id: int, lane: str) -> dict:
+    """页面上的争霸名单和留下的对战。还没拉过就是空名单。"""
+    raw = _signal_value(_mark_name(_arena_lane(lane), int(user_id)))
+    try:
+        data = json.loads(raw) if raw else {}
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    token = data.get("token")
+    rank = data.get("rank")
+    score = data.get("score")
+    return {
+        "token": token if isinstance(token, int) and not isinstance(token, bool) else None,
+        "rank": rank if isinstance(rank, int) and not isinstance(rank, bool) and rank >= 0 else None,
+        "score": score if isinstance(score, int) and not isinstance(score, bool) else None,
+        "rows": _arena_rows(data.get("rows")),
+        "result": str(data.get("result") or ""),
+        "battle": _clean_wargame_battle(data.get("battle")),
+        "fights": _arena_fights(data.get("fights")),
+    }
+
+
 def _simple_wargame(battle):
     """简易战报只留阶段、决战和分路的时间、品阶、间隔。将领和参谋不落盘。"""
     cleaned = _clean_wargame_battle(battle)
@@ -6732,6 +6851,8 @@ DAILY_KIND_LABEL = {
     "skill_book": "合成参谋技能书",
     "stone": "购买保护石",
     "wargame": "军事演习",
+    "arena": "国家争霸",
+    "world": "超级争霸",
 }
 _BASE_LANE = (
     "blast", "factory", "cards", "clean", "haoyin", "admiral", "admiral10", "agent10",
@@ -6741,7 +6862,7 @@ _BASE_LANE = (
 _BASE_JOB_KINDS = _BASE_LANE
 # 活动助手页面上的执行记录，含成就拨款。日常任务的最近执行不带这些。
 _ACTIVITY_JOB_KINDS = (
-    "fund", "guild_camp", "strike", "egg", "wargame",
+    "fund", "guild_camp", "strike", "egg", "wargame", "arena", "world",
     "wish", "gift", "repair_drop", "soul", "badge", "donate", "tribute",
     "train_book", "skill_book", "stone",
 )
@@ -7439,7 +7560,8 @@ def enqueue_due_friday_guild_camp(defaults=None) -> list:
             waiting = conn.execute(
                 "SELECT COUNT(*) FROM daily_job WHERE user_id=? "
                 "AND kind IN ('daily','pve','fund','guild_camp','guild_claim','strike','egg','wargame',"
-                "'wish','gift','repair_drop','soul','badge','donate','tribute','train_book','skill_book','stone') "
+                "'wish','gift','repair_drop','soul','badge','donate','tribute','train_book','skill_book','stone',"
+                "'arena','world') "
                 "AND status IN ('pending','running')",
                 (user_id,)).fetchone()[0]
             if int(waiting or 0) >= 3:
@@ -7989,6 +8111,22 @@ def enqueue_daily_job(user_id: int, kind: str, params=None) -> str:
             clean["uid"] = uid
             clean["name"] = str(params.get("name") or "").strip()[:32]
             clean["power"] = power if power > 0 else 0
+    elif kind in ("arena", "world"):
+        action = str(params.get("action") or "list").strip()
+        if action not in ("list", "attack"):
+            return "没有这项"
+        clean["action"] = action
+        if action == "attack":
+            try:
+                rank = int(str(params.get("rank") or "").strip())
+            except (TypeError, ValueError):
+                return "名次不对"
+            uid = str(params.get("uid") or "").strip()
+            if rank < 0 or rank > 1_000_000 or not uid or len(uid) > 64:
+                return "要选一个可挑战的人"
+            clean["rank"] = rank
+            clean["uid"] = uid
+            clean["name"] = str(params.get("name") or "").strip()[:32]
     conn = connect()
     try:
         if kind in _BASE_LANE:
@@ -7999,7 +8137,7 @@ def enqueue_daily_job(user_id: int, kind: str, params=None) -> str:
         else:
             waiting = conn.execute(
                 "SELECT COUNT(*) FROM daily_job WHERE user_id=? "
-                "AND kind IN ('daily','pve','fund','guild_camp','guild_claim','strike','egg','wargame','wish','gift','repair_drop','soul','badge','donate','tribute','train_book','skill_book','stone') AND status IN ('pending','running')",
+                "AND kind IN ('daily','pve','fund','guild_camp','guild_claim','strike','egg','wargame','wish','gift','repair_drop','soul','badge','donate','tribute','train_book','skill_book','stone','arena','world') AND status IN ('pending','running')",
                 (user_id,)).fetchone()[0]
         if int(waiting or 0) >= 3:
             return "还有没做完的，先等这几项"

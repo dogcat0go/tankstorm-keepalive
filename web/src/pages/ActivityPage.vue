@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { ElSwitch } from "element-plus";
 import "element-plus/es/components/switch/style/css";
 import bundledItems from "../items.json";
@@ -50,6 +50,10 @@ const props = defineProps({
   wargame: { type: Object, default: () => ({}) },
   runWargame: { type: Function, required: true },
   runWargameRetreat: { type: Function, required: true },
+  arena: { type: Object, default: () => ({}) },
+  worldArena: { type: Object, default: () => ({}) },
+  runArena: { type: Function, required: true },
+  runWorld: { type: Function, required: true },
   cancelJob: { type: Function, required: true },
   showErr: { type: Function, required: true },
 });
@@ -114,6 +118,8 @@ const skillJob = computed(() => props.jobs.find((it) => it.kind === "skill_book"
 const stoneJob = computed(() => props.jobs.find((it) => it.kind === "stone") || null);
 const fundJob = computed(() => props.jobs.find((it) => it.kind === "fund") || null);
 const wgJob = computed(() => props.jobs.find((it) => it.kind === "wargame") || null);
+const arenaJob = computed(() => props.jobs.find((it) => it.kind === "arena") || null);
+const worldJob = computed(() => props.jobs.find((it) => it.kind === "world") || null);
 const wgQuery = ref("");
 const wgLevel = ref("0");
 const wgPage = ref(1);
@@ -190,6 +196,98 @@ function wgState(row) {
 function canHit(row) {
   return !!(row && row.uid && !row.mine && !row.truce);
 }
+
+const arenaUi = reactive({
+  arena: { query: "", page: 1, text: "1" },
+  world: { query: "", page: 1, text: "1" },
+});
+const arenaSections = computed(() => [
+  {
+    key: "arena", title: "国家争霸", home: "名次是本国内部的。",
+    board: props.arena || {}, job: arenaJob.value, run: props.runArena,
+  },
+  {
+    key: "world", title: "超级争霸", home: "名单不分国家。",
+    board: props.worldArena || {}, job: worldJob.value, run: props.runWorld,
+  },
+]);
+
+function arenaRows(board) {
+  return Array.isArray(board && board.rows) ? board.rows : [];
+}
+
+function arenaFights(board) {
+  return Array.isArray(board && board.fights) ? board.fights : [];
+}
+
+function arenaShown(sec) {
+  const q = arenaUi[sec.key].query.trim().toLowerCase();
+  return arenaRows(sec.board).filter((row) => {
+    if (!q) return true;
+    return String(row.name || "").toLowerCase().includes(q) || String(row.uid || "").includes(q);
+  });
+}
+
+function arenaPages(sec) {
+  return Math.max(1, Math.ceil(arenaShown(sec).length / wgSize));
+}
+
+function arenaPageNo(sec) {
+  return Math.min(Math.max(1, arenaUi[sec.key].page), arenaPages(sec));
+}
+
+function arenaSlice(sec) {
+  const start = (arenaPageNo(sec) - 1) * wgSize;
+  return arenaShown(sec).slice(start, start + wgSize);
+}
+
+function arenaStep(sec, delta) {
+  const ui = arenaUi[sec.key];
+  ui.page = arenaPageNo(sec) + delta;
+  ui.text = String(arenaPageNo(sec));
+}
+
+function arenaJump(sec) {
+  const ui = arenaUi[sec.key];
+  const n = Number(String(ui.text).trim());
+  if (!Number.isFinite(n)) {
+    ui.text = String(arenaPageNo(sec));
+    return;
+  }
+  ui.page = Math.trunc(n);
+  ui.text = String(arenaPageNo(sec));
+}
+
+function looseBattle(board) {
+  const battle = board && board.battle;
+  const fights = arenaFights(board);
+  if (!battle) return null;
+  if (!fights.length) return battle;
+  if (JSON.stringify(fights[0].battle) === JSON.stringify(battle)) return null;
+  return battle;
+}
+
+function canArena(sec, row) {
+  const left = Number(sec.board && sec.board.token);
+  return !!(row && row.uid && Number.isFinite(left) && left > 0);
+}
+
+function rankText(n) {
+  if (n === null || n === undefined || n === "") return "还没读到";
+  const num = Number(n);
+  if (!Number.isFinite(num) || num < 0) return "还没读到";
+  if (num === 0) return "第 1 名";
+  return `第 ${Math.trunc(num)} 名`;
+}
+
+watch(() => arenaUi.arena.query, () => {
+  arenaUi.arena.page = 1;
+  arenaUi.arena.text = "1";
+});
+watch(() => arenaUi.world.query, () => {
+  arenaUi.world.page = 1;
+  arenaUi.world.text = "1";
+});
 
 function occupyText(occ) {
   if (!occ || !occ.id) return "";
@@ -297,6 +395,47 @@ function occupyText(occ) {
         / {{ wgPages }}
         <button type="button" class="ghost" :disabled="wgPageNo >= wgPages" @click="wgPage = wgPageNo + 1">下一页</button>
       </p>
+    </details>
+    <details v-for="sec in arenaSections" :key="sec.key" class="campaign-box">
+      <summary>{{ sec.title }}</summary>
+      <form class="lock-row" @submit.prevent="sec.run().catch((e) => showErr(e.message))">
+        <span class="switch">{{ sec.title }}</span>
+        <button type="submit">刷新名单</button>
+        <label>查找<input v-model="arenaUi[sec.key].query" placeholder="名字" /></label>
+      </form>
+      <p v-if="sec.job && (sec.job.status === '排队' || sec.job.status === '正在做')">{{ sec.job.status }} {{ sec.job.detail }}<button type="button" class="ghost" @click="cancelJob(sec.job).catch((e) => showErr(e.message))">关停</button></p>
+      <p v-if="sec.board.result">{{ sec.board.result }}</p>
+      <BattleReport v-if="looseBattle(sec.board)" :battle="looseBattle(sec.board)" />
+      <p>名次 {{ rankText(sec.board.rank) }} · 剩余次数 {{ liveText(sec.board.token) }} · 积分 {{ liveText(sec.board.score) }}</p>
+      <p class="muted">点刷新拉可挑战的人，按名次从高到低。写出名字。选一个人挑战，打完把结果写在上面。对战能读出来时，和军事演习一样写出双方剩余坦克、血量和耗时，简易战报和深度解析默认收着。打过的留在下面，最近 10 场。次数用完不发，不买次数。名单里没有的人不发。{{ sec.home }}日常里把剩余次数打完的那一项还在，这里是自己选一个人看这一场。</p>
+      <p v-if="!arenaRows(sec.board).length" class="muted">还没有名单。点刷新名单。</p>
+      <p v-else-if="!arenaShown(sec).length" class="muted">这个筛选下没有人</p>
+      <div v-else class="wide">
+        <table class="wg">
+          <thead>
+            <tr><th>名次</th><th>玩家</th><th>类型</th><th></th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in arenaSlice(sec)" :key="row.rank + ':' + row.uid">
+              <td>{{ rankText(row.rank) }}</td>
+              <td>{{ row.name || row.uid }}</td>
+              <td>{{ row.npc ? "系统" : "玩家" }}</td>
+              <td><button type="button" :disabled="!canArena(sec, row)" @click="sec.run(row).catch((e) => showErr(e.message))">挑战</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-if="arenaPages(sec) > 1" class="pager">
+        <button type="button" class="ghost" :disabled="arenaPageNo(sec) <= 1" @click="arenaStep(sec, -1)">上一页</button>
+        <label>页码<input v-model="arenaUi[sec.key].text" class="mins" inputmode="numeric" @change="arenaJump(sec)" /></label>
+        / {{ arenaPages(sec) }}
+        <button type="button" class="ghost" :disabled="arenaPageNo(sec) >= arenaPages(sec)" @click="arenaStep(sec, 1)">下一页</button>
+      </p>
+      <template v-for="fight in arenaFights(sec.board)" :key="sec.key + '-' + fight.uid + '-' + fight.at">
+        <p class="wg-saved">{{ fight.name || fight.uid }}<template v-if="fight.rank >= 0"> · {{ rankText(fight.rank) }}</template></p>
+        <p v-if="fight.at" class="muted">{{ fight.at }} · {{ fight.won ? "胜" : "负" }}</p>
+        <BattleReport :battle="fight.battle" />
+      </template>
     </details>
     <details class="campaign-box">
       <summary>精准打击</summary>

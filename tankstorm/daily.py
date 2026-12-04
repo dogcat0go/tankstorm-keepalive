@@ -6086,6 +6086,36 @@ def wargame_retreat(rec, sock, config, site_id=0):
     return True, text
 
 
+def _arena_spec(world):
+    from . import arena
+    return ("world" if world else "arena"), (arena.WORLD if world else arena.NATIONAL)
+
+
+def arena_list(rec, sock, config, world=False):
+    """拉国家争霸或超级争霸的可挑战名单，并带上面板上的上一场对战。不挑战。"""
+    from . import arena, citydb
+    lane, spec = _arena_spec(world)
+    board, text = arena.view_board(rec, sock, config, spec)
+    if board is None:
+        citydb.note_arena(lane, result=text)
+        return False, text
+    citydb.note_arena(
+        lane, board, text, board.get("battle"),
+        update_battle=bool(board.get("battle")))
+    return True, text
+
+
+def arena_attack(rec, sock, config, rank, uid, world=False):
+    """挑战名单里的一个人，打完把这一场对战留下来。"""
+    from . import arena, citydb
+    lane, spec = _arena_spec(world)
+    board, text, battle, fight = arena.fight_one(rec, sock, config, rank, uid, spec)
+    citydb.note_arena(
+        lane, board, text, battle,
+        update_battle=battle is not None, fight=fight)
+    return bool(fight), text
+
+
 def _run_wargame(rec, sock, config):
     """先开战争学院再拉场地。从低到高打低于 900 万的，ret=10 就换下一个。"""
     task = _task_of("军事演习")
