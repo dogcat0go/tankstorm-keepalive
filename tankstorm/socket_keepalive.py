@@ -2823,7 +2823,7 @@ PUSH_KEEPALIVE_MINUTES = 180
 
 
 def _arm_login_hold() -> None:
-    """这次登录成功才重算。全天候不设截止；没开就从现在起按配置的分钟数。"""
+    """这次登录成功才重算。全天候不设截止。没开就不再按分钟另挂一段。"""
     from . import citydb
 
     if not citydb.attack_context_user():
@@ -2831,12 +2831,6 @@ def _arm_login_hold() -> None:
     if citydb.attack_hold_always():
         citydb.clear_attack_hold()
         log.info("全天候挂机，从这次登录起不限时")
-        return
-    minutes = citydb.attack_hold_minutes()
-    if minutes <= 0:
-        return
-    citydb.note_attack_hold(time.time() + minutes * 60)
-    log.info("这次登录后挂机保活 %d 分钟", minutes)
 
 
 def _arm_push_keepalive() -> None:
@@ -2854,14 +2848,12 @@ def _arm_push_keepalive() -> None:
 
 
 def _begin_attack_hold(fresh=False) -> bool:
-    """队列空了就按配置开始或继续挂机。该结束时返回 False。
+    """队列空了就继续挂机。该结束时返回 False。
 
-    推送登录已经记下的剩余时间要接着挂，不因为表单里的分钟数是 0 就清掉。
-    全天候不写截止时间，旧的倒计时清掉，避免到点断开。
+    全天候不写截止时间。关了全天候，推送登录留下的时间挂完就断，不再按分钟另开一段。
     """
     from . import citydb
 
-    minutes = citydb.attack_hold_minutes()
     always = citydb.attack_hold_always()
     left = citydb.attack_hold_left()
     if always:
@@ -2877,27 +2869,13 @@ def _begin_attack_hold(fresh=False) -> bool:
             citydb.set_attack_status(
                 "hold" if citydb.attack_link_alive() else "login")
         return True
-    if minutes <= 0:
-        citydb.fail_blocked_orders()
-        if left is not None:
-            citydb.clear_attack_hold()
-            log.info("挂机保活已关掉，攻打连接断开")
-        else:
-            log.info("没有下一条订单，攻打连接断开")
-        return False
-    if left is None:
-        citydb.note_attack_hold(time.time() + minutes * 60)
-        log.info("没有下一条订单，挂机保活 %d 分钟", minutes)
-        fresh = True
-    else:
-        citydb.fail_blocked_orders()
+    citydb.fail_blocked_orders()
+    if left is not None:
         citydb.clear_attack_hold()
-        log.info("挂机保活结束，攻打连接断开")
-        return False
-    if fresh:
-        citydb.set_attack_status(
-            "hold" if citydb.attack_link_alive() else "login")
-    return True
+        log.info("挂机保活已关掉，攻打连接断开")
+    else:
+        log.info("没有下一条订单，攻打连接断开")
+    return False
 
 
 def _campaign_end(params, user_id) -> str:
@@ -5216,12 +5194,9 @@ def _login_context() -> str:
     if citydb.attack_hold_always():
         return f"{head}，全天候不限时"
     left = citydb.attack_hold_left()
-    minutes = citydb.attack_hold_minutes()
     if left is None:
-        left_text = "这次没有挂机计时"
-    else:
-        left_text = f"这次还剩{left}秒"
-    return f"{head}，配置挂机最长{minutes}分钟，{left_text}"
+        return f"{head}，全天候关"
+    return f"{head}，全天候关，这次还剩{left}秒"
 
 
 def _scan_napcat_on(config: dict) -> bool:

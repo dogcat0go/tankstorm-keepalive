@@ -45,8 +45,7 @@ const devLogin = ref(false);
 const registerOpen = ref(false);
 const loginPlatDefault = ref("空间");
 const autoLock = ref(false);
-const holdMin = ref("0");
-const holdAll = ref(false);
+const holdAll = ref(true);
 const holdAllBusy = ref(false);
 const holdNote = ref("");
 const offAt = ref("");
@@ -1217,7 +1216,6 @@ function takeUser(user) {
   modoAtReady = false;
   qqTarget.value = user.qq_target || "";
   autoLock.value = !!user.auto_lock;
-  holdMin.value = String(user.hold_min ?? 0);
   holdAll.value = !!user.hold_all;
   offAt.value = user.off_at ? String(user.off_at).replace(" ", "T") : "";
   offNote.value = "";
@@ -1430,17 +1428,6 @@ async function addModo() {
   }
 }
 
-async function saveHold() {
-  showErr("", "hold");
-  holdNote.value = "";
-  const data = await api("/api/attack-hold", { minutes: holdMin.value });
-  if (data.hold_min != null) {
-    holdMin.value = String(data.hold_min);
-    if (me.value) me.value.hold_min = data.hold_min;
-  }
-  holdNote.value = "已保存";
-}
-
 async function closeAttack() {
   if (!window.confirm("关闭这个攻打号？和定时关闭到点一样，不再执行任务。更新之后也不会再拉起。要再上线得点登录。")) return;
   showErr("", "bar");
@@ -1498,7 +1485,6 @@ async function addOrder() {
     });
     attackCity.value = "";
     attackUid.value = "";
-    if (data.hold_min != null) holdMin.value = String(data.hold_min);
     if (data.card_max != null) cardMax.value = String(data.card_max);
     const extra = submitNote(data);
     showErr(extra);
@@ -1818,12 +1804,10 @@ onUnmounted(() => {
         <HiddenMark :text="me.username" />
       </Teleport>
       <AccountBar
-        v-model:hold-min="holdMin"
         :me="me"
         :hold-note="holdNote"
         :err="err"
         :err-at="errAt"
-        :save-hold="saveHold"
         :hold-all="holdAll"
         :hold-all-busy="holdAllBusy"
         :save-hold-all="saveHoldAll"
