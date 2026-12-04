@@ -1152,7 +1152,7 @@ onUnmounted(() => {
                   </label>
                   <p class="muted">勾上之后，这个号在自己的页面能看到编队，可以接受邀请或退出。没勾的号看不到，也不能操作。</p>
                   <p>订阅 QQ：{{ m.qq_target || "—" }}</p>
-                  <p>挂机：{{ m.hold_min || 0 }} 分钟<template v-if="m.hold_all"> · 全天候</template></p>
+                  <p>挂机：{{ m.hold_all ? "全天候" : "关" }}</p>
                   <p>定时关闭：{{ m.off_at || "未设" }}</p>
                   <p>自动锁敌：{{ m.auto_lock ? "开" : "关" }} · 锁敌恢复卡 {{ m.lock_cards }} 张/小时</p>
                   <p>恢复卡上限：{{ m.card_max }} · 摩多：{{ m.modo_cards || 0 }}</p>

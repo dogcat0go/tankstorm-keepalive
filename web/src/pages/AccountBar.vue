@@ -2,8 +2,6 @@
 import { ElSwitch } from "element-plus";
 import "element-plus/es/components/switch/style/css";
 
-const holdMin = defineModel("holdMin", { type: String, required: true });
-
 defineProps({
   me: { type: Object, required: true },
   holdNote: { type: String, default: "" },
@@ -11,7 +9,6 @@ defineProps({
   errAt: { type: String, default: "" },
   holdAll: { type: Boolean, default: false },
   holdAllBusy: { type: Boolean, default: false },
-  saveHold: { type: Function, required: true },
   saveHoldAll: { type: Function, required: true },
   openProfile: { type: Function, required: true },
   profileOn: { type: Boolean, default: false },
@@ -27,12 +24,7 @@ defineProps({
     <span class="account-id">
       {{ me.username }} · {{ me.tier || "初级" }}<template v-if="me.expires_at"> · 有效期至 {{ me.expires_at }}</template>
     </span>
-    <form v-if="me.remote_attack" class="hold-set" @submit.prevent="saveHold().catch((e) => showErr(e.message, 'hold'))">
-      <label class="choice">挂机时间
-        <input v-model="holdMin" class="mins" inputmode="numeric" required />
-        分钟
-      </label>
-      <button type="submit">保存</button>
+    <span v-if="me.remote_attack" class="hold-set">
       <label class="choice">全天候挂机</label>
       <el-switch
         class="daily-switch"
@@ -46,7 +38,7 @@ defineProps({
       />
       <span v-if="holdNote" class="muted">{{ holdNote }}</span>
       <span v-if="err && errAt === 'hold'" class="err">{{ err }}</span>
-    </form>
+    </span>
     <span class="account-actions">
       <a v-if="me.admin" class="ghost" href="/admin">管理</a>
       <nav class="account-nav" aria-label="账号">

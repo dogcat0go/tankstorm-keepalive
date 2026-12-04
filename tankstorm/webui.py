@@ -1300,17 +1300,10 @@ def _handler(config: dict):
                     if not citydb.attack_tier(user.get("tier") or ""):
                         _json(self, 403, {"error": "挂机保活需要中级或高级订阅"})
                         return
-                    minutes = data.get("minutes", None)
-                    has_minutes = minutes is not None and str(minutes).strip() != ""
                     has_all = "all" in data
-                    if not has_minutes and not has_all:
-                        raise ValueError("挂机保活要是分钟数")
+                    if not has_all:
+                        raise ValueError("没有这项")
                     out = {"ok": True}
-                    if has_minutes:
-                        why = citydb.set_attack_hold(user["id"], minutes)
-                        if why:
-                            raise ValueError(why)
-                        out["hold_min"] = int(str(minutes).strip())
                     if has_all:
                         raw = data.get("all")
                         if isinstance(raw, str):

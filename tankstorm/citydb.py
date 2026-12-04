@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS app_user (
     auto_lock       INTEGER NOT NULL DEFAULT 0,
     watch_on        INTEGER NOT NULL DEFAULT 0,
     hold_min        INTEGER NOT NULL DEFAULT 0,
-    hold_all        INTEGER NOT NULL DEFAULT 0,
+    hold_all        INTEGER NOT NULL DEFAULT 1,
     card_max        INTEGER NOT NULL DEFAULT 100,
     retreat_mode    TEXT NOT NULL DEFAULT 'hops',
     retreat_hops    INTEGER NOT NULL DEFAULT 3,
@@ -489,7 +489,16 @@ def connect(readonly=False, timeout=15):
                 setup.commit()
             if ucols and "hold_all" not in ucols:
                 setup.execute(
-                    "ALTER TABLE app_user ADD COLUMN hold_all INTEGER NOT NULL DEFAULT 0")
+                    "ALTER TABLE app_user ADD COLUMN hold_all INTEGER NOT NULL DEFAULT 1")
+                setup.commit()
+            marked = setup.execute(
+                "SELECT 1 FROM atk_signal WHERE name='migrated:hold-all-default'"
+            ).fetchone()
+            if not marked:
+                setup.execute("UPDATE app_user SET hold_all=1")
+                setup.execute(
+                    "INSERT INTO atk_signal(name, value, at) VALUES ('migrated:hold-all-default','1',?)",
+                    (now_ts(),))
                 setup.commit()
             if ucols and "card_max" not in ucols:
                 setup.execute(
@@ -1392,8 +1401,8 @@ def create_user(username: str, password: str, expires_at: str = "", tier: str = 
     conn = connect()
     try:
         cur = conn.execute(
-            "INSERT INTO app_user(username, password_hash, expires_at, tier, created_at) "
-            "VALUES (?,?,?,?,?)",
+            "INSERT INTO app_user(username, password_hash, expires_at, tier, hold_all, created_at) "
+            "VALUES (?,?,?,?,1,?)",
             (username, _password_hash(password), (expires_at or "").strip(),
              tier or "初级", now_ts()))
         conn.commit()
@@ -1664,7 +1673,7 @@ def reset_member_settings(user_id: int) -> str:
         cur = conn.execute(
             "UPDATE app_user SET "
             "qq_target='', feishu_webhook='', qq_api='', qq_token='', "
-            "auto_lock=0, hold_min=0, hold_all=0, card_max=100, "
+            "auto_lock=0, hold_min=0, hold_all=1, card_max=100, "
             "retreat_mode='hops', retreat_hops=3, retreat_city=0, retreat_fail=0, "
             "lock_cards=3, "
             "clear_mode='head', clear_from=1, clear_to=5, clear_wait=0, clear_scan=0, "
@@ -1953,7 +1962,7 @@ def open_session(username: str) -> str:
             user_id = row[0]
         else:
             cur = conn.execute(
-                "INSERT INTO app_user(username, password_hash, created_at) VALUES (?,?,?)",
+                "INSERT INTO app_user(username, password_hash, hold_all, created_at) VALUES (?, ?, 1, ?)",
                 (username, _password_hash(secrets.token_urlsafe(18)), now_ts()))
             user_id = int(cur.lastrowid)
         token = secrets.token_urlsafe(32)
@@ -2272,24 +2281,22 @@ def set_attack_hold(user_id: int, minutes) -> str:
 
 
 def set_hold_all(user_id: int, on) -> str:
-    """全天候挂机。关掉并且挂机时间是 0 时，这次保活也停。"""
+    """全天候挂机。关掉时这次保活也停。下线用定时关闭。"""
     user_id = int(user_id)
     flag = 1 if on else 0
     conn = connect()
     try:
         row = conn.execute(
-            "SELECT IFNULL(hold_min,0) FROM app_user WHERE id=?",
-            (user_id,)).fetchone()
+            "SELECT id FROM app_user WHERE id=?", (user_id,)).fetchone()
         if not row:
             return "没有这个账号"
         conn.execute(
             "UPDATE app_user SET hold_all=? WHERE id=?",
             (flag, user_id))
         conn.commit()
-        minutes = int(row[0] or 0)
     finally:
         conn.close()
-    if not flag and minutes <= 0:
+    if not flag:
         _delete_signal(_mark_name("hold", user_id))
     poke_attack(user_id)
     return ""
