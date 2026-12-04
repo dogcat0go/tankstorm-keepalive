@@ -3110,6 +3110,19 @@ def _run_one_daily(rec, sock, config, beater, job) -> None:
                     ok, why = daily.wargame_list(rec, sock, config)
                 _show(why)
                 citydb.finish_daily_job(job["id"], "done" if ok else "failed", why)
+            elif kind in ("arena", "world"):
+                if not citydb.base_tier(citydb.user_tier(job.get("user_id") or 0)):
+                    citydb.finish_daily_job(job["id"], "failed", "活动助手需要高级pro订阅")
+                    return
+                world = kind == "world"
+                action = str(params.get("action") or "")
+                if action == "attack":
+                    ok, why = daily.arena_attack(
+                        rec, sock, config, params.get("rank"), params.get("uid"), world)
+                else:
+                    ok, why = daily.arena_list(rec, sock, config, world)
+                _show(why)
+                citydb.finish_daily_job(job["id"], "done" if ok else "failed", why)
             elif kind == "guild_claim":
                 from . import guild
                 ok, why = guild.claim_guild_rewards(rec, sock)
@@ -3285,6 +3298,7 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
     side_kinds = (
         "blast", "factory",
         "daily", "pve", "fund", "guild_camp", "guild_claim", "strike", "egg", "wargame",
+        "arena", "world",
         "wish", "gift", "repair_drop", "soul", "badge", "donate", "tribute",
         "train_book", "skill_book", "stone",
         "chest", "cards", "clean",
@@ -3295,6 +3309,7 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
 
     def _lane_for(kind):
         if kind in ("daily", "pve", "fund", "guild_camp", "guild_claim", "strike", "egg", "wargame",
+                    "arena", "world",
                     "wish", "gift", "repair_drop", "soul", "badge", "donate", "tribute",
                     "train_book", "skill_book", "stone", "chest", "blueprint"):
             return "daily"

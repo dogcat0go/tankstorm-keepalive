@@ -725,6 +725,8 @@ def _handler(config: dict):
                     "strike_left": citydb.strike_live(user["id"]),
                     "egg_left": citydb.egg_live(user["id"]),
                     "wargame": citydb.wargame_live(user["id"]),
+                    "arena": citydb.arena_live(user["id"], "arena"),
+                    "world": citydb.arena_live(user["id"], "world"),
                     "guild_tasks": citydb.guild_task_board(user["id"]),
                     "guild_catalog": guild.guild_task_catalog(),
                     "guild_accept": citydb.guild_task_accept(user["id"]),
@@ -1167,7 +1169,7 @@ def _handler(config: dict):
                     if citydb.account_expired(user.get("expires_at") or ""):
                         raise ValueError("账号已过期")
                     if str(data.get("kind") or "") in (
-                            "strike", "egg", "wargame", "wish", "gift", "repair_drop",
+                            "strike", "egg", "wargame", "arena", "world", "wish", "gift", "repair_drop",
                             "soul", "badge", "donate", "tribute", "train_book", "skill_book", "stone"
                     ) and not citydb.base_tier(user.get("tier") or ""):
                         raise ValueError("活动助手需要高级pro订阅")

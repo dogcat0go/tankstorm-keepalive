@@ -4,6 +4,7 @@ import { ElSwitch } from "element-plus";
 import "element-plus/es/components/switch/style/css";
 import bundledItems from "../items.json";
 import BattleReport from "../components/BattleReport.vue";
+import RivalPage from "../components/RivalPage.vue";
 
 const guildLevel = defineModel("guildLevel", { type: String, required: true });
 const fundBuilding = defineModel("fundBuilding", { type: String, required: true });
@@ -50,6 +51,10 @@ const props = defineProps({
   wargame: { type: Object, default: () => ({}) },
   runWargame: { type: Function, required: true },
   runWargameRetreat: { type: Function, required: true },
+  arena: { type: Object, default: () => ({}) },
+  worldArena: { type: Object, default: () => ({}) },
+  runArena: { type: Function, required: true },
+  runWorld: { type: Function, required: true },
   cancelJob: { type: Function, required: true },
   showErr: { type: Function, required: true },
 });
@@ -114,6 +119,8 @@ const skillJob = computed(() => props.jobs.find((it) => it.kind === "skill_book"
 const stoneJob = computed(() => props.jobs.find((it) => it.kind === "stone") || null);
 const fundJob = computed(() => props.jobs.find((it) => it.kind === "fund") || null);
 const wgJob = computed(() => props.jobs.find((it) => it.kind === "wargame") || null);
+const arenaJob = computed(() => props.jobs.find((it) => it.kind === "arena") || null);
+const worldJob = computed(() => props.jobs.find((it) => it.kind === "world") || null);
 const wgQuery = ref("");
 const wgLevel = ref("0");
 const wgPage = ref(1);
@@ -298,6 +305,24 @@ function occupyText(occ) {
         <button type="button" class="ghost" :disabled="wgPageNo >= wgPages" @click="wgPage = wgPageNo + 1">下一页</button>
       </p>
     </details>
+    <RivalPage
+      title="国家争霸"
+      home="名次是本国内部的。"
+      :board="arena"
+      :job="arenaJob"
+      :run="runArena"
+      :cancel-job="cancelJob"
+      :show-err="showErr"
+    />
+    <RivalPage
+      title="超级争霸"
+      home="名单不分国家。"
+      :board="worldArena"
+      :job="worldJob"
+      :run="runWorld"
+      :cancel-job="cancelJob"
+      :show-err="showErr"
+    />
     <details class="campaign-box">
       <summary>精准打击</summary>
       <form class="lock-row" @submit.prevent="runStrike().catch((e) => showErr(e.message))">

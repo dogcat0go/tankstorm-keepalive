@@ -227,6 +227,9 @@ const fundNote = ref("");
 const eggNote = ref("");
 const eggLeft = ref(null);
 const wargame = ref({ token: null, sites: [], result: "", occupy: null, partial: false, empty: 0 });
+const emptyArena = () => ({ token: null, rank: null, score: null, rows: [], result: "", battle: null, fights: [] });
+const arena = ref(emptyArena());
+const worldArena = ref(emptyArena());
 const fundBuildings = [
   { id: "10132", name: "比萨斜塔" },
   { id: "10133", name: "埃菲尔铁塔" },
@@ -346,6 +349,8 @@ async function refreshDaily() {
     strikeLeft.value = null;
     eggLeft.value = null;
     wargame.value = { token: null, sites: [], result: "", occupy: null, partial: false, empty: 0 };
+    arena.value = emptyArena();
+    worldArena.value = emptyArena();
     fundNote.value = "";
     eggNote.value = "";
     return;
@@ -384,6 +389,8 @@ async function refreshDaily() {
   strikeLeft.value = data.strike_left == null ? null : data.strike_left;
   eggLeft.value = data.egg_left == null ? null : data.egg_left;
   wargame.value = data.wargame || { token: null, sites: [], result: "", occupy: null, partial: false, empty: 0 };
+  arena.value = data.arena || emptyArena();
+  worldArena.value = data.world || emptyArena();
 }
 
 async function saveGuildAccept() {
@@ -863,6 +870,34 @@ async function runWargame(site) {
   }
   await refreshDaily();
   await refreshAttacks();
+}
+
+async function runArena(row, world) {
+  showErr("", "activity");
+  const kind = world ? "world" : "arena";
+  const title = world ? "超级争霸" : "国家争霸";
+  if (row && row.uid) {
+    const ok = await confirmUse(`挑战${title}里的 ${row.name || row.uid}（${rankLabel(row.rank)}）。`);
+    if (!ok) return;
+    await api("/api/daily", {
+      kind,
+      action: "attack",
+      rank: row.rank,
+      uid: row.uid,
+      name: row.name || "",
+    });
+  } else {
+    await api("/api/daily", { kind, action: "list" });
+  }
+  await refreshDaily();
+  await refreshAttacks();
+}
+
+function rankLabel(n) {
+  const num = Number(n);
+  if (!Number.isFinite(num) || num < 0) return "这个名次";
+  if (num === 0) return "第 1 名";
+  return `第 ${Math.trunc(num)} 名`;
 }
 
 async function runEgg() {
@@ -1886,6 +1921,10 @@ onUnmounted(() => {
         :wargame="wargame"
         :run-wargame="runWargame"
         :run-wargame-retreat="runWargameRetreat"
+        :arena="arena"
+        :world-arena="worldArena"
+        :run-arena="(row) => runArena(row, false)"
+        :run-world="(row) => runArena(row, true)"
         :err="err"
         :err-at="errAt"
         :save-level="saveGuildLevel"

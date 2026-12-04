@@ -585,6 +585,226 @@ def daily_world(rec, sock, config):
     return daily_challenge(rec, sock, config, WORLD)
 
 
+def _country_of(rec, config, spec):
+    conf = (config.get(spec["conf"], {}) or {}) if isinstance(config, dict) else {}
+    war = (config.get("国战", {}) or {}) if isinstance(config, dict) else {}
+    return (int(conf.get("自己国家ID") or 0)
+            or int(war.get("自己国家ID") or 0)
+            or _daily.read_my_country(rec))
+
+
+def _shown_name(uid, names):
+    n = npc_id(uid)
+    if n:
+        return NPC[n][0]
+    return str((names or {}).get(str(uid)) or "")
+
+
+def _rows_of(entries, names, me):
+    rows, seen = [], set()
+    me = str(me or "")
+    for rank, uid in entries or []:
+        uid = str(uid or "")
+        if not uid or uid == me or (rank, uid) in seen:
+            continue
+        if not isinstance(rank, int) or isinstance(rank, bool) or rank < 0:
+            continue
+        seen.add((rank, uid))
+        rows.append({
+            "rank": rank,
+            "uid": uid[:64],
+            "name": _shown_name(uid, names)[:32],
+            "npc": bool(npc_id(uid)),
+        })
+    rows.sort(key=lambda row: row["rank"])
+    return rows
+
+
+def _battle_from(data):
+    """面板上的上一场对战。读得出来就和军事演习用同一份战报。"""
+    if not isinstance(data, dict):
+        return None
+    from . import wargame_battle
+    found = wargame_battle.analyze(data.get("lastfightRecord"))
+    if found:
+        return found
+    for key in ("arenareportSelf", "arenareportFight"):
+        found = wargame_battle.analyze(data.get(key))
+        if found:
+            return found
+    self_rep = data.get("arenareportSelf")
+    foe_rep = data.get("arenareportFight")
+    if self_rep or foe_rep:
+        return wargame_battle.analyze({"field1": self_rep, "field2": foe_rep})
+    return None
+
+
+def _open_board(sock, rec, spec):
+    """开面板。没上榜时先登记。返回 (面板, 名次, 次数, 积分, 错误)。"""
+    data = panel(sock, rec, spec=spec)
+    rank, times, score = _read_panel(data, spec)
+    if times is None:
+        return None, None, None, None, "读不到%s面板" % spec["label"]
+    if rank is None:
+        log.info("[%s] 本期还没上榜，先发 type:5 登记", spec["label"])
+        rank = join_board(sock, rec, spec=spec)
+        if rank is None:
+            return data, None, times, score, ""
+        log.info("[%s] 已登记，本期名次 %s", spec["label"], rank)
+        _nap(0.6)
+        data = panel(sock, rec, spec=spec) or data
+        rank2, times2, score2 = _read_panel(data, spec)
+        rank = rank2 if rank2 is not None else rank
+        times = times2 if times2 is not None else times
+        score = score2 if score2 is not None else score
+    return data, rank, times, score, ""
+
+
+def _collect(sock, rec, rank, country, spec):
+    rows = _load_rows(sock, rec, rank, country, spec)
+    return rows or [], _my_uid(rec)
+
+
+def _load_rows(sock, rec, rank, country, spec):
+    """按这个名次拉可挑战的人。没有回包返回 None，拉到了就是一份新名单。"""
+    if rank is None:
+        return []
+    since = rec.seq_mark() if rec else 0
+    top = _at_top(rank)
+    entries, names = rank_window(
+        sock, rec, rank, country, behind_top=top,
+        low=_top_low(rank) if top else 2, spec=spec)
+    latest = (getattr(rec, "latest", {}) or {}).get(spec["rse_rank"])
+    seq = latest[0] if isinstance(latest, tuple) and latest else 0
+    if not entries and seq <= since:
+        return None
+    return _rows_of(entries, names, _my_uid(rec))
+
+
+def _pack(rank, times, score, rows, data):
+    return {
+        "rank": rank,
+        "token": times,
+        "score": score if isinstance(score, int) and not isinstance(score, bool) else None,
+        "rows": rows,
+        "battle": _battle_from(data),
+    }
+
+
+def view_board(rec, sock, config, spec=None):
+    """只拉可挑战的人和面板上的上一场对战，不挑战。"""
+    spec = spec or NATIONAL
+    if rec is None or sock is None:
+        return None, "没有连接，不查"
+    country = _country_of(rec, config, spec)
+    if not country:
+        return None, "读不到自己的国家，不查"
+    data, rank, times, score, err = _open_board(sock, rec, spec)
+    if err:
+        return None, err
+    rows, _me = _collect(sock, rec, rank, country, spec)
+    board = _pack(rank, times, score, rows, data)
+    if rank is None:
+        text = "还没上榜，看不到可挑战的人"
+    else:
+        text = "看到 %d 个可挑战的人" % len(rows)
+    if not board["battle"] and isinstance(data, dict) and data.get("lastfightRecord"):
+        log.info("[%s] 面板有上一场记录，没有解析出双方坦克", spec["label"])
+    return board, text
+
+
+def fight_one(rec, sock, config, rank, uid, spec=None):
+    """挑战名单里的一个人。返回 (面板, 说明, 这一场对战, 要留下的记录)。"""
+    spec = spec or NATIONAL
+    if rec is None or sock is None:
+        return None, "没有连接，不打", None, None
+    try:
+        rank = int(rank)
+    except (TypeError, ValueError):
+        return None, "名次不对", None, None
+    uid = str(uid or "").strip()
+    if rank < 0 or not uid:
+        return None, "要选一个可挑战的人", None, None
+    country = _country_of(rec, config, spec)
+    if not country:
+        return None, "读不到自己的国家，不打", None, None
+    me = _my_uid(rec)
+    if not me:
+        return None, "拿不到自己的 uid，不打", None, None
+    data, my_rank, times, score, err = _open_board(sock, rec, spec)
+    if err:
+        return None, err, None, None
+    rows, _me = _collect(sock, rec, my_rank, country, spec)
+    board = _pack(my_rank, times, score, rows, data)
+    if my_rank is None:
+        return board, "还没上榜，没发", board.get("battle"), None
+    if not isinstance(times, int) or isinstance(times, bool) or times <= 0:
+        return board, "今日挑战次数已用完，没发", board.get("battle"), None
+    hit = next((row for row in rows if row["uid"] == uid and row["rank"] == rank), None)
+    if hit is None:
+        return board, "这个人不在现在的名单里，没发", board.get("battle"), None
+    before_rows = rows
+    before = board.get("battle")
+    got = _fight(sock, rec, me, my_rank, (rank, uid), country, spec=spec)
+    if not isinstance(got, dict):
+        return board, "挑战没有回包", before, None
+    _nap(1.0)
+    fresh = panel(sock, rec, spec=spec)
+    new_rank, new_left, new_score = _read_panel(fresh, spec)
+    if new_left is None:
+        return board, "打完读不到面板", before, None
+    name = hit["name"] or uid
+    if new_left >= times:
+        board = _pack(new_rank if new_rank is not None else my_rank, new_left, new_score, before_rows, fresh or data)
+        return board, "打 %s（名次 %s）没有消耗次数，名单还是刚才那份" % (name, rank), board.get("battle") or before, None
+    # 打成了名次才会变。名次还停在原处时再读一次面板，再用新名次拉名单。
+    if new_rank == my_rank:
+        _nap(0.6)
+        again = panel(sock, rec, spec=spec)
+        rank3, left3, score3 = _read_panel(again, spec)
+        if isinstance(again, dict):
+            fresh = again
+        if rank3 is not None:
+            new_rank = rank3
+        if left3 is not None:
+            new_left = left3
+        if score3 is not None:
+            new_score = score3
+    use_rank = new_rank if new_rank is not None else my_rank
+    fresh_rows = _load_rows(sock, rec, use_rank, country, spec)
+    if fresh_rows is None:
+        fresh_rows = before_rows
+        refreshed = False
+    else:
+        refreshed = True
+    board = _pack(use_rank, new_left, new_score, fresh_rows, fresh)
+    won = new_rank is not None and (
+        new_rank < my_rank or (_at_top(my_rank) and new_rank != my_rank))
+    text = "打 %s（名次 %s）%s，自己名次 %s→%s，剩余 %s 次" % (
+        name, rank, "胜" if won else "负", my_rank, new_rank, new_left)
+    if refreshed:
+        text += "。名单已按名次 %s 刷新，现在 %d 人" % (use_rank, len(fresh_rows))
+    else:
+        text += "。新名单没有拉到"
+    battle = board.get("battle")
+    if battle and battle != before:
+        from . import wargame_battle
+        text += "。" + wargame_battle.line(battle)
+    else:
+        battle = before
+        board["battle"] = battle
+        text += "。这次没有读出新的对战"
+        log.info("[%s] 挑战已扣次数，面板上的对战没有更新", spec["label"])
+    fight = {
+        "uid": uid,
+        "name": hit["name"],
+        "rank": rank,
+        "won": won,
+        "battle": board.get("battle") if board.get("battle") and board.get("battle") != before else None,
+    }
+    return board, text, board.get("battle"), fight
+
+
 def run(rec, sock, config: dict, rounds: int = 0, spec=None) -> dict:
     """自动挑战争霸战。rounds 是最多打几次；0 表示打光服务端剩余次数。返回成果字典。
 
