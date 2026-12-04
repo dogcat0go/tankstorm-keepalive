@@ -5580,8 +5580,74 @@ def arena_live(user_id: int, lane: str) -> dict:
     }
 
 
+def _battle_deep(battle) -> bool:
+    for lane in (battle or {}).get("lanes") or []:
+        if isinstance(lane, dict) and (lane.get("general") or lane.get("adviser")):
+            return True
+    return False
+
+
+def _same_phase(left, right) -> bool:
+    return bool(left and right and left.get("phase1") == right.get("phase1")
+                and left.get("climax") == right.get("climax"))
+
+
+def _plain_wargame(raw):
+    """已经是简易战报就返回空，否则返回去掉将领和参谋之后的 JSON。"""
+    try:
+        data = json.loads(raw or "")
+    except ValueError:
+        return ""
+    simple = _simple_wargame(data)
+    if not simple:
+        return ""
+    text = json.dumps(simple, ensure_ascii=False)
+    return "" if text == raw else text
+
+
+def _shrink_older_wargame(conn, me, keep_id):
+    """只留这一场的将领和参谋，更早的改回简易战报。"""
+    rows = conn.execute(
+        "SELECT id, battle FROM wargame_recent WHERE self_uid=? AND id!=?",
+        (me, int(keep_id))).fetchall()
+    for rid, raw in rows:
+        plain = _plain_wargame(raw)
+        if plain:
+            conn.execute("UPDATE wargame_recent SET battle=? WHERE id=?", (plain, rid))
+    kept = conn.execute(
+        "SELECT enemy_uid, battle FROM wargame_recent WHERE id=?",
+        (int(keep_id),)).fetchone()
+    kept_uid = str(kept[0] or "") if kept else ""
+    kept_battle = str(kept[1] or "") if kept else ""
+    for uid, raw in conn.execute(
+            "SELECT enemy_uid, battle FROM wargame_brief WHERE self_uid=?", (me,)):
+        if str(uid or "") == kept_uid:
+            if kept_battle and raw != kept_battle:
+                conn.execute(
+                    "UPDATE wargame_brief SET battle=? WHERE self_uid=? AND enemy_uid=?",
+                    (kept_battle, me, uid))
+            continue
+        plain = _plain_wargame(raw)
+        if plain:
+            conn.execute(
+                "UPDATE wargame_brief SET battle=? WHERE self_uid=? AND enemy_uid=?",
+                (plain, me, uid))
+
+
+def _keep_latest_detail(pairs, battle):
+    """库里的旧记录没有将领时，用还留在页面上的最近一场详细战报补上。"""
+    full = _clean_wargame_battle(battle)
+    if not _battle_deep(full) or not pairs:
+        return
+    fights = pairs[0].get("fights") or []
+    if not fights or _battle_deep(fights[0].get("battle")):
+        return
+    if _same_phase(fights[0].get("battle"), full):
+        fights[0]["battle"] = full
+
+
 def _simple_wargame(battle):
-    """简易战报只留阶段、决战和分路的时间、品阶、间隔。将领和参谋不落盘。"""
+    """简易战报只留阶段、决战和分路的时间、品阶、间隔。将领和参谋不留。"""
     cleaned = _clean_wargame_battle(battle)
     if not cleaned:
         return None
@@ -5603,12 +5669,12 @@ def _simple_wargame(battle):
 
 
 def save_wargame_brief(self_uid, enemy_uid, enemy_name, battle) -> None:
-    """按自己和对方的游戏编号留下简易战报。同一对再打就覆盖。"""
+    """按自己和对方的游戏编号留下战报。最近一场保留将领和参谋，更早的只留简易战报。"""
     me = str(self_uid or "").strip()[:64]
     them = str(enemy_uid or "").strip()[:64]
     if not me or not them:
         return
-    brief = _simple_wargame(battle)
+    brief = _clean_wargame_battle(battle)
     if not brief:
         return
     name = str(enemy_name or "").strip()[:32]
@@ -5628,10 +5694,11 @@ def save_wargame_brief(self_uid, enemy_uid, enemy_name, battle) -> None:
                     "INSERT INTO wargame_recent(self_uid, enemy_uid, enemy_name, battle, at) "
                     "VALUES (?,?,?,?,?)",
                     (me, them, name, old[0], old[1] or stamp))
-            conn.execute(
+            cur = conn.execute(
                 "INSERT INTO wargame_recent(self_uid, enemy_uid, enemy_name, battle, at) "
                 "VALUES (?,?,?,?,?)",
                 (me, them, name, payload, stamp))
+            _shrink_older_wargame(conn, me, cur.lastrowid)
             stale = conn.execute(
                 "SELECT id FROM wargame_recent WHERE self_uid=? AND enemy_uid=? "
                 "ORDER BY id DESC LIMIT -1 OFFSET 10",
@@ -5691,7 +5758,7 @@ def _wargame_briefs(self_uid) -> list:
             battle = json.loads(raw or "")
         except ValueError:
             continue
-        battle = _simple_wargame(battle)
+        battle = _clean_wargame_battle(battle)
         if not battle:
             continue
         out.append({"uid": str(uid or ""), "name": str(name or ""), "battle": battle})
@@ -5712,7 +5779,7 @@ def _fight_row(uid, name, raw, at, fight_id):
         battle = json.loads(raw or "")
     except ValueError:
         return None
-    battle = _simple_wargame(battle)
+    battle = _clean_wargame_battle(battle)
     if not battle:
         return None
     return {
@@ -5795,6 +5862,8 @@ def member_wargame(user_id: int):
         out["note"] = "还没有军事演习战报"
         return out
     out["pairs"] = _wargame_pairs(self_uid)
+    if isinstance(data, dict):
+        _keep_latest_detail(out["pairs"], data.get("battle"))
     if not out["pairs"]:
         out["note"] = "还没有军事演习战报"
     return out
