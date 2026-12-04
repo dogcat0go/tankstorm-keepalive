@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref } from "vue";
 import BattleReport from "../components/BattleReport.vue";
 
 const props = defineProps({
@@ -29,11 +29,9 @@ const failQq = ref("");
 const failItems = ref([]);
 const failUid = ref("");
 const failName = ref("");
-const failPage = ref(1);
 const failNote = ref("");
 const failBusy = ref(false);
 const failReady = ref(false);
-const FAIL_PAGE = 20;
 const regions = ref([]);
 const regionPick = ref("");
 const regionNote = ref("");
@@ -45,23 +43,6 @@ const failShown = computed(() => {
   const q = failQuery.value;
   if (!q) return failItems.value;
   return failItems.value.filter((it) => String(it.name || "").toLowerCase().includes(q));
-});
-const failView = computed(() => {
-  const rows = failShown.value;
-  const pages = Math.max(1, Math.ceil(rows.length / FAIL_PAGE));
-  const page = Math.min(Math.max(1, failPage.value), pages);
-  const start = (page - 1) * FAIL_PAGE;
-  return {
-    page,
-    pages,
-    rows: rows.slice(start, start + FAIL_PAGE),
-    from: rows.length ? start + 1 : 0,
-    to: Math.min(start + FAIL_PAGE, rows.length),
-  };
-});
-
-watch(failQuery, () => {
-  failPage.value = 1;
 });
 
 async function loadFail() {
@@ -152,9 +133,21 @@ async function switchRegion() {
 }
 
 onMounted(() => {
-  loadFail().catch((e) => props.showErr(e.message, "fail"));
   loadRegions().catch((e) => props.showErr(e.message, "region"));
 });
+
+async function openFail() {
+  pane.value = "fail";
+  failReady.value = false;
+  failNote.value = "";
+  props.showErr("", "fail");
+  try {
+    await loadFail();
+  } catch (e) {
+    failReady.value = true;
+    props.showErr(e.message, "fail");
+  }
+}
 
 async function openHistory() {
   pane.value = "wargame";
@@ -192,6 +185,7 @@ async function submitPwd() {
     <nav class="profile-nav" aria-label="个人中心">
       <button type="button" class="ghost" :class="{ here: pane === 'account' }" @click="pane = 'account'">账号</button>
       <button type="button" class="ghost" :class="{ here: pane === 'wargame' }" @click="openHistory().catch((e) => showErr(e.message, 'wargame'))">军事演习历史记录</button>
+      <button type="button" class="ghost" :class="{ here: pane === 'fail' }" @click="openFail().catch((e) => showErr(e.message, 'fail'))">战败库</button>
     </nav>
     <template v-if="pane === 'wargame'">
       <p v-if="!histReady" class="muted">正在看军事演习记录。</p>
@@ -208,6 +202,42 @@ async function submitPwd() {
         </template>
       </template>
       <p v-else class="muted">还没有军事演习记录。</p>
+    </template>
+    <template v-else-if="pane === 'fail'">
+      <p v-if="!failReady" class="muted">正在看战败库。</p>
+      <template v-else>
+        <p v-if="err && errAt === 'fail'" class="err">{{ err }}</p>
+        <p v-if="!failQq && !(err && errAt === 'fail')" class="muted">还没有攻打 QQ，没有战败库。</p>
+        <template v-if="failQq">
+          <p class="muted">打不过的人按 UID 记在这个攻打号上，换一座城也还是这个人。清城和绕路都会避开他们。去掉这个 UID，或者整库清空，就可以再打。同一个攻打 QQ 绑了几个登录账号，用的是同一份。</p>
+          <p v-if="failItems.length">目前记了 {{ failCount }} 人。</p>
+          <p v-else class="muted">还没有战败记录。</p>
+          <form class="fail-one" @submit.prevent="resetOne().catch((e) => showErr(e.message, 'fail'))">
+            <label>UID
+              <input v-model="failUid" inputmode="numeric" placeholder="要重新打的人" :disabled="failBusy" />
+            </label>
+            <button type="submit" :disabled="!failUid.trim() || failBusy">重置这个人</button>
+          </form>
+          <form v-if="failItems.length" class="filters" @submit.prevent>
+            <label>名称
+              <input v-model="failName" placeholder="筛选名称" :disabled="failBusy" />
+            </label>
+            <button v-if="failQuery" type="button" class="ghost" @click="failName = ''">清除</button>
+          </form>
+          <p v-if="failItems.length && !failShown.length" class="muted">没有这个名称。</p>
+          <div v-for="it in failShown" :key="it.uid" class="fail-rec">
+            <p class="wg-saved">{{ it.name || it.uid }}</p>
+            <p>
+              <span v-if="it.name || it.at" class="muted"><template v-if="it.name">{{ it.uid }}</template><template v-if="it.name && it.at"> · </template>{{ it.at }}</span>
+              <button type="button" class="ghost" :disabled="failBusy" @click="resetOne(it).catch((e) => showErr(e.message, 'fail'))">重置</button>
+            </p>
+          </div>
+          <p>
+            <button type="button" class="ghost" :disabled="failBusy" @click="resetFail().catch((e) => showErr(e.message, 'fail'))">清空全部</button>
+            <span v-if="failNote" class="muted">{{ failNote }}</span>
+          </p>
+        </template>
+      </template>
     </template>
     <template v-else>
     <p>
@@ -246,57 +276,6 @@ async function submitPwd() {
       <span v-if="err && errAt === 'pwd'" class="err">{{ err }}</span>
     </form>
     <p class="muted">改完之后这次登录还在。别处登录的要重新登录。</p>
-    <h3>战败库</h3>
-    <p class="muted">打不过的人按 UID 记在这个攻打号上，换一座城也还是这个人。清城和绕路都会避开他们。去掉这个 UID，或者整库清空，就可以再打。同一个攻打 QQ 绑了几个登录账号，用的是同一份。</p>
-    <p v-if="!failReady" class="muted">正在看战败库。</p>
-    <p v-else-if="failQq">目前记了 {{ failCount }} 人。</p>
-    <p v-else class="muted">还没有攻打 QQ，没有战败库。</p>
-    <form v-if="failQq" class="fail-one" @submit.prevent="resetOne().catch((e) => showErr(e.message, 'fail'))">
-      <label>UID
-        <input v-model="failUid" inputmode="numeric" placeholder="要重新打的人" :disabled="failBusy" />
-      </label>
-      <button type="submit" :disabled="!failUid.trim() || failBusy">重置这个人</button>
-    </form>
-    <form v-if="failItems.length" class="filters" @submit.prevent>
-      <label>名称
-        <input v-model="failName" placeholder="筛选名称" :disabled="failBusy" />
-      </label>
-      <button v-if="failQuery" type="button" class="ghost" @click="failName = ''">清除</button>
-    </form>
-    <p v-if="failItems.length && !failShown.length" class="muted">没有这个名称。</p>
-    <p v-if="failShown.length && (failView.pages > 1 || failQuery)" class="muted pager">
-      显示 {{ failView.from }}–{{ failView.to }} / {{ failShown.length }} 人<template v-if="failShown.length !== failItems.length">，共 {{ failCount }} 人</template>
-      <template v-if="failView.pages > 1">
-        <button type="button" class="ghost" :disabled="failView.page <= 1 || failBusy" @click="failPage = failView.page - 1">上一页</button>
-        第 {{ failView.page }} / {{ failView.pages }} 页
-        <button type="button" class="ghost" :disabled="failView.page >= failView.pages || failBusy" @click="failPage = failView.page + 1">下一页</button>
-      </template>
-    </p>
-    <div v-if="failView.rows.length" class="wide">
-      <table class="fail-list">
-        <thead>
-          <tr><th>名称</th><th>UID</th><th>记下时间</th><th></th></tr>
-        </thead>
-        <tbody>
-          <tr v-for="it in failView.rows" :key="it.uid">
-            <td>{{ it.name || "—" }}</td>
-            <td>{{ it.uid }}</td>
-            <td>{{ it.at || "—" }}</td>
-            <td><button type="button" class="ghost" :disabled="failBusy" @click="resetOne(it).catch((e) => showErr(e.message, 'fail'))">重置</button></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <p v-if="failView.pages > 1" class="muted pager">
-      <button type="button" class="ghost" :disabled="failView.page <= 1 || failBusy" @click="failPage = failView.page - 1">上一页</button>
-      第 {{ failView.page }} / {{ failView.pages }} 页
-      <button type="button" class="ghost" :disabled="failView.page >= failView.pages || failBusy" @click="failPage = failView.page + 1">下一页</button>
-    </p>
-    <p>
-      <button type="button" class="ghost" :disabled="!failQq || failBusy" @click="resetFail().catch((e) => showErr(e.message, 'fail'))">清空全部</button>
-      <span v-if="failNote" class="muted">{{ failNote }}</span>
-      <span v-if="err && errAt === 'fail'" class="err">{{ err }}</span>
-    </p>
     </template>
   </section>
 </template>
