@@ -678,6 +678,43 @@ def _battle_from(data):
     return None
 
 
+def _record_shape(data):
+    record = data.get("lastfightRecord") if isinstance(data, dict) else None
+    if isinstance(record, dict):
+        return ",".join(list(record)[:8])
+    if isinstance(record, list):
+        return "列表%d" % len(record)
+    if isinstance(record, str):
+        return "文本%d" % len(record)
+    return "无"
+
+
+def _new_battle(sock, rec, spec, since, before, timeout=3.0):
+    """这一场的战报可能比结果晚到。等到一份和打之前不同的。"""
+    from .daily import _beat
+
+    deadline = time.time() + timeout
+    while True:
+        hist = (getattr(rec, "recent", {}) or {}).get(spec["rse_info"]) or []
+        for seq, data in hist:
+            if not isinstance(seq, int) or seq <= since or not isinstance(data, dict):
+                continue
+            battle = _battle_from(data)
+            if battle and battle != before:
+                return battle
+        if time.time() >= deadline:
+            return None
+        _beat()
+        try:
+            sock.settimeout(0.4)
+            if not sock.recv(8192):
+                return None
+        except TimeoutError:
+            continue
+        except OSError:
+            return None
+
+
 def _open_board(sock, rec, spec):
     """开面板。没上榜时先登记。返回 (面板, 名次, 次数, 积分, 错误)。"""
     data = panel(sock, rec, spec=spec)
@@ -748,7 +785,8 @@ def view_board(rec, sock, config, spec=None):
     else:
         text = "看到 %d 个可挑战的人" % len(rows)
     if not board["battle"] and isinstance(data, dict) and data.get("lastfightRecord"):
-        log.info("[%s] 面板有上一场记录，没有解析出双方坦克", spec["label"])
+        log.info("[%s] 面板有上一场记录，没有解析出双方坦克 记录=%s",
+                 spec["label"], _record_shape(data))
     return board, text
 
 
@@ -784,6 +822,7 @@ def fight_one(rec, sock, config, rank, uid, spec=None):
         return board, "这个人不在现在的名单里，没发", board.get("battle"), None
     before_rows = rows
     before = board.get("battle")
+    mark = rec.seq_mark()
     got = _fight(sock, rec, me, my_rank, (rank, uid), country, spec=spec)
     if not isinstance(got, dict):
         return board, "挑战没有回包", before, None
@@ -826,6 +865,11 @@ def fight_one(rec, sock, config, rank, uid, spec=None):
     else:
         text += "。新名单没有拉到"
     battle = board.get("battle")
+    if not (battle and battle != before):
+        found = _new_battle(sock, rec, spec, mark, before)
+        if found:
+            battle = found
+            board["battle"] = found
     if battle and battle != before:
         from . import wargame_battle
         text += "。" + wargame_battle.line(battle)
@@ -833,7 +877,8 @@ def fight_one(rec, sock, config, rank, uid, spec=None):
         battle = before
         board["battle"] = battle
         text += "。这次没有读出新的对战"
-        log.info("[%s] 挑战已扣次数，面板上的对战没有更新", spec["label"])
+        log.info("[%s] 挑战已扣次数，对战没有解析出来 记录=%s",
+                 spec["label"], _record_shape(fresh))
     fight = {
         "uid": uid,
         "name": hit["name"],
