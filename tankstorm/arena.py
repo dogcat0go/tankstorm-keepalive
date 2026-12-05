@@ -318,20 +318,9 @@ def rank_window(sock, rec, my_rank, country, timeout=6.0, behind_top=False,
     if not isinstance(board, dict):
         return [], {}
 
-    # 名字表紧跟着来，已经到了就立刻挑得到，没到最多再等 2 秒。
-    # 拿不到不算错 —— 名字只用来写日志，判 NPC 靠的是 uid 本身。
-    names = {}
-    tbl = _await_response(sock, rec, spec["rse_rank"], since, 2.0,
-                          want=lambda d: d.get("type") == 3)
     if spec["country_rank"]:
-        if isinstance(tbl, dict):
-            rows = tbl.get("field3") or []
-            for e in (rows if isinstance(rows, list) else [rows]):
-                if isinstance(e, dict) and isinstance(e.get("field1"), str):
-                    names[e["field1"]] = e.get("field2")
         entries = _parse_board(board, country, behind_top=behind_top, low=low)
     else:
-        _walk_names(tbl, names)
         entries = _walk_rows(board)
         if behind_top:
             entries = [e for e in entries if e[0] >= low]
@@ -341,7 +330,34 @@ def rank_window(sock, rec, my_rank, country, timeout=6.0, behind_top=False,
             ahead = [e for e in entries if e[0] < my_rank]
             ahead.sort(key=lambda e: e[0], reverse=True)
             entries = ahead[:12]
+    names = _gather_names(sock, rec, spec, since, [uid for _rank, uid in entries])
     return entries, names
+
+
+def _gather_names(sock, rec, spec, since, uids, timeout=2.0):
+    """名字在名次回包后面，可能分几条。等到这批 uid 都有名字，或安静下来。"""
+    from .daily import _beat
+
+    names = _names_since(rec, spec["rse_rank"], since)
+    need = [str(uid) for uid in uids if not npc_id(uid)]
+    deadline = time.time() + timeout
+    while time.time() < deadline and any(uid not in names for uid in need):
+        _beat()
+        try:
+            sock.settimeout(0.4)
+            if not sock.recv(8192):
+                break
+        except TimeoutError:
+            if names:
+                break
+            continue
+        except OSError:
+            break
+        names = _names_since(rec, spec["rse_rank"], since)
+    if need and any(uid not in names for uid in need):
+        log.info("[%s] %d 个真人里 %d 个没有名字",
+                 spec["label"], len(need), sum(uid not in names for uid in need))
+    return names
 
 
 def _entry_rows(raw):
@@ -390,18 +406,31 @@ def _walk_rows(node):
     return rows
 
 
+def _person_name(node):
+    """一条里的真人名字。uid 是数字串，名字不是数字。"""
+    if not isinstance(node, dict):
+        return "", ""
+    uid = node.get("uid", node.get("field1"))
+    name = node.get("name", node.get("field2"))
+    if not isinstance(uid, str) or not uid.isdigit():
+        return "", ""
+    if not isinstance(name, str) or not name.strip() or name.strip().isdigit():
+        name = node.get("field3")
+    if not isinstance(name, str) or not name.strip() or name.strip().isdigit():
+        return "", ""
+    return uid, name.strip()[:32]
+
+
 def _walk_names(node, names):
-    """type:3 里 uid→名字。对不上就空着，只影响日志。"""
+    """回包里的 uid→名字。国家争霸的名字不一定在 field3 顶上，往里找。"""
     if not isinstance(names, dict):
         return
 
     def walk(cur):
         if isinstance(cur, dict):
-            uid = cur.get("uid", cur.get("field1"))
-            name = cur.get("name", cur.get("field2"))
-            if isinstance(uid, str) and isinstance(name, str):
+            uid, name = _person_name(cur)
+            if uid and name:
                 names[uid] = name
-                return
             for val in cur.values():
                 walk(val)
         elif isinstance(cur, list):
@@ -409,6 +438,16 @@ def _walk_names(node, names):
                 walk(val)
 
     walk(node)
+
+
+def _names_since(rec, msg, since):
+    """这次请求之后到的名单回包里的名字。一条装不下时会连着来好几条。"""
+    names = {}
+    hist = (getattr(rec, "recent", {}) or {}).get(msg) or []
+    for seq, data in hist:
+        if isinstance(seq, int) and seq > since:
+            _walk_names(data, names)
+    return names
 
 
 def _parse_board(board, country, behind_top=False, low=2):
