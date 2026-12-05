@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import BattleReport from "../components/BattleReport.vue";
+import PagedTable from "../components/PagedTable.vue";
 
 const props = defineProps({
   me: { type: Object, required: true },
@@ -225,13 +226,17 @@ async function submitPwd() {
             <button v-if="failQuery" type="button" class="ghost" @click="failName = ''">清除</button>
           </form>
           <p v-if="failItems.length && !failShown.length" class="muted">没有这个名称。</p>
-          <div v-for="it in failShown" :key="it.uid" class="fail-rec">
-            <p class="wg-saved">{{ it.name || it.uid }}</p>
-            <p>
-              <span v-if="it.name || it.at" class="muted"><template v-if="it.name">{{ it.uid }}</template><template v-if="it.name && it.at"> · </template>{{ it.at }}</span>
-              <button type="button" class="ghost" :disabled="failBusy" @click="resetOne(it).catch((e) => showErr(e.message, 'fail'))">重置</button>
-            </p>
-          </div>
+          <PagedTable v-else-if="failShown.length" :rows="failShown" :reset-key="failQuery + '\n' + failItems.map((it) => it.uid).join(',')" :row-key="(it) => it.uid">
+            <template #head>
+              <th>名称</th><th>UID</th><th>记下时间</th><th></th>
+            </template>
+            <template #row="{ row }">
+              <td>{{ row.name || "—" }}</td>
+              <td>{{ row.uid }}</td>
+              <td>{{ row.at || "—" }}</td>
+              <td><button type="button" :disabled="failBusy" @click="resetOne(row).catch((e) => showErr(e.message, 'fail'))">重置</button></td>
+            </template>
+          </PagedTable>
           <p>
             <button type="button" class="ghost" :disabled="failBusy" @click="resetFail().catch((e) => showErr(e.message, 'fail'))">清空全部</button>
             <span v-if="failNote" class="muted">{{ failNote }}</span>

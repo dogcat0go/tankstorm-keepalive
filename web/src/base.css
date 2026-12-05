@@ -294,10 +294,6 @@ form.campaign-line { margin: 0 0 10px; grid-template-columns: 1fr; }
 table.daily-jobs th,
 table.daily-jobs td { white-space: nowrap; }
 form.fail-one { margin-top: 8px; }
-.fail-rec { margin: 0 0 4px; }
-.fail-rec .wg-saved { margin: 12px 0 0; }
-.fail-rec p { margin: 0 0 4px; }
-.fail-rec button.ghost { margin-left: 8px; padding: 4px 10px; }
 table.daily-jobs button.ghost { margin-left: 8px; padding: 4px 10px; }
 table.wg { margin-top: 8px; min-width: 720px; }
 table.wg th, table.wg td { white-space: nowrap; }

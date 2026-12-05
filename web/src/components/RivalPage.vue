@@ -1,6 +1,7 @@
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, ref } from "vue";
 import BattleReport from "./BattleReport.vue";
+import PagedTable from "./PagedTable.vue";
 
 const props = defineProps({
   title: { type: String, required: true },
@@ -14,9 +15,6 @@ const props = defineProps({
 });
 
 const query = ref("");
-const page = ref(1);
-const pageText = ref("1");
-const pageSize = 10;
 
 const board = computed(() => props.board || {});
 const rows = computed(() => (Array.isArray(board.value.rows) ? board.value.rows : []));
@@ -27,10 +25,7 @@ const shown = computed(() => {
   return rows.value.filter((row) => String(row.name || "").toLowerCase().includes(q)
     || String(row.uid || "").includes(q));
 });
-const pages = computed(() => Math.max(1, Math.ceil(shown.value.length / pageSize)));
-const pageNo = computed(() => Math.min(Math.max(1, page.value), pages.value));
-const slice = computed(() => shown.value.slice((pageNo.value - 1) * pageSize, pageNo.value * pageSize));
-const listKey = computed(() => rows.value.map((row) => row.rank + ":" + row.uid).join(","));
+const listKey = computed(() => rows.value.map((row) => row.rank + ":" + row.uid).join(",") + "\n" + query.value);
 const loose = computed(() => {
   const battle = board.value.battle;
   if (!battle) return null;
@@ -46,22 +41,6 @@ const note = computed(() => props.help || (
   + props.home
   + "日常里把剩余次数打完的那一项还在，这里是自己选一个人看这一场。"
 ));
-
-watch(pageNo, (n) => {
-  pageText.value = String(n);
-});
-watch(query, () => {
-  page.value = 1;
-});
-watch(listKey, () => {
-  page.value = 1;
-});
-
-function jump() {
-  const n = Number(String(pageText.value).trim());
-  page.value = Number.isFinite(n) ? Math.trunc(n) : pageNo.value;
-  pageText.value = String(pageNo.value);
-}
 
 function liveText(n) {
   if (n === null || n === undefined || n === "") return "还没读到";
@@ -99,27 +78,17 @@ function canFight(row) {
     <p class="muted">{{ note }}</p>
     <p v-if="!rows.length" class="muted">还没有名单。点刷新名单。</p>
     <p v-else-if="!shown.length" class="muted">这个筛选下没有人</p>
-    <div v-else class="wide">
-      <table class="wg">
-        <thead>
-          <tr><th>名次</th><th>玩家</th><th>类型</th><th></th></tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in slice" :key="row.rank + ':' + row.uid">
-            <td>{{ rankText(row.rank) }}</td>
-            <td>{{ row.name || row.uid }}</td>
-            <td>{{ row.npc ? "系统" : "玩家" }}</td>
-            <td><button type="button" :disabled="!canFight(row)" @click="run(row).catch((e) => showErr(e.message))">挑战</button></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <p v-if="pages > 1" class="pager">
-      <button type="button" class="ghost" :disabled="pageNo <= 1" @click="page = pageNo - 1">上一页</button>
-      <label>页码<input v-model="pageText" class="mins" inputmode="numeric" @change="jump" /></label>
-      / {{ pages }}
-      <button type="button" class="ghost" :disabled="pageNo >= pages" @click="page = pageNo + 1">下一页</button>
-    </p>
+    <PagedTable v-else :rows="shown" :reset-key="listKey" :row-key="(row) => row.rank + ':' + row.uid">
+      <template #head>
+        <th>名次</th><th>玩家</th><th>类型</th><th></th>
+      </template>
+      <template #row="{ row }">
+        <td>{{ rankText(row.rank) }}</td>
+        <td>{{ row.name || row.uid }}</td>
+        <td>{{ row.npc ? "系统" : "玩家" }}</td>
+        <td><button type="button" :disabled="!canFight(row)" @click="run(row).catch((e) => showErr(e.message))">挑战</button></td>
+      </template>
+    </PagedTable>
     <template v-for="fight in fights" :key="fight.uid + '-' + fight.at">
       <p class="wg-saved">{{ fight.name || fight.uid }}<template v-if="fight.rank >= 0"> · {{ rankText(fight.rank) }}</template></p>
       <p v-if="fight.at" class="muted">{{ fight.at }} · {{ fight.won ? "胜" : "负" }}</p>
