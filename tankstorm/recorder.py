@@ -666,7 +666,8 @@ class Recorder:
                             # 占着场地时后面还有状态包，8 条会把名单冲掉。其它消息仍只留近 8 条。
                             cap = 256 if nm in (
                                 "RseCountryUserLst", "RseGet", "RseWarGameOpt",
-                                "RseArenaRankInfo", "RseWorldArenaRankInfo") else 8
+                                "RseArenaRankInfo", "RseWorldArenaRankInfo",
+                                "RseArenaInfo", "RseWorldArenaInfo") else 8
                             if len(hist) > cap:
                                 del hist[:-cap]
                             _note_self_defeat(data)

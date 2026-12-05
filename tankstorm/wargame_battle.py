@@ -31,6 +31,27 @@ def _nodes(value):
     return []
 
 
+def _opened(value):
+    """嵌套超过解码层数时，消息会留成十六进制。战报里再解开。"""
+    if isinstance(value, (dict, list)):
+        return value
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if len(text) < 8 or len(text) % 2 or any(c not in "0123456789abcdefABCDEF" for c in text):
+        return None
+    from .schema import decode
+    got = decode(bytes.fromhex(text))
+    return got if isinstance(got, dict) and got else None
+
+
+def _timeline(node):
+    raw = node.get("field7")
+    if isinstance(raw, str):
+        raw = _opened(raw)
+    return raw
+
+
 def _is_army(node):
     if not isinstance(node, dict):
         return False
@@ -42,18 +63,33 @@ def _is_army(node):
         return False
     if ident <= 0 or not (0 <= typ <= 200) or mx < 100 or final < 0 or final > mx:
         return False
-    return isinstance(node.get("field7"), (dict, list))
+    return isinstance(_timeline(node), (dict, list))
+
+
+def _sample(item):
+    if not isinstance(item, dict) or _is_army(item):
+        return None
+    tick = item.get("nTick", item.get("field1"))
+    hp = item.get("nHp", item.get("field2"))
+    if _int(tick) and _int(hp) and tick >= 0 and hp >= 0:
+        return tick, hp
+    return None
 
 
 def _tank(node):
     samples = []
-    for item in _nodes(node.get("field7")):
-        if _is_army(item):
+    for item in _nodes(_timeline(node)):
+        hit = _sample(item)
+        if hit:
+            samples.append(hit)
             continue
-        tick = item.get("nTick", item.get("field1"))
-        hp = item.get("nHp", item.get("field2"))
-        if _int(tick) and _int(hp) and tick >= 0 and hp >= 0:
-            samples.append((tick, hp))
+        if not isinstance(item, dict):
+            continue
+        for child in item.values():
+            for sub in _nodes(child):
+                hit = _sample(sub)
+                if hit:
+                    samples.append(hit)
     samples.sort()
     return {
         "final": node.get("nFinalHp", node.get("field4")),
@@ -63,7 +99,16 @@ def _tank(node):
 
 
 def _tanks(value):
-    return [_tank(item) for item in _nodes(value) if _is_army(item)]
+    if isinstance(value, str):
+        value = _opened(value)
+    items = value if isinstance(value, list) else _nodes(value)
+    out = []
+    for item in items:
+        if isinstance(item, str):
+            item = _opened(item)
+        if isinstance(item, dict) and _is_army(item):
+            out.append(_tank(item))
+    return out
 
 
 def _gap(value, timed):
@@ -160,7 +205,14 @@ def _ways(report):
     found = []
 
     def walk(node, depth):
-        if depth > 6 or len(found) >= 6:
+        if len(found) >= 6:
+            return
+        if isinstance(node, str):
+            opened = _opened(node)
+            if opened is not None:
+                walk(opened, 0)
+            return
+        if depth > 8:
             return
         if isinstance(node, dict):
             ours = _tanks(node.get("fightRecordSelf", node.get("field1")))
