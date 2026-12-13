@@ -94,7 +94,6 @@ CREATE TABLE IF NOT EXISTS app_user (
     admin           INTEGER NOT NULL DEFAULT 0,
     auto_lock       INTEGER NOT NULL DEFAULT 0,
     watch_on        INTEGER NOT NULL DEFAULT 0,
-    page_on         INTEGER NOT NULL DEFAULT 0,
     hold_min        INTEGER NOT NULL DEFAULT 0,
     hold_all        INTEGER NOT NULL DEFAULT 1,
     card_max        INTEGER NOT NULL DEFAULT 100,
@@ -485,10 +484,6 @@ def connect(readonly=False, timeout=15):
             if ucols and "watch_on" not in ucols:
                 setup.execute(
                     "ALTER TABLE app_user ADD COLUMN watch_on INTEGER NOT NULL DEFAULT 0")
-                setup.commit()
-            if ucols and "page_on" not in ucols:
-                setup.execute(
-                    "ALTER TABLE app_user ADD COLUMN page_on INTEGER NOT NULL DEFAULT 0")
                 setup.commit()
             if ucols and "hold_min" not in ucols:
                 setup.execute(
@@ -1251,7 +1246,8 @@ def beijing_clock() -> str:
     return beijing_now().strftime("%H:%M")
 
 
-TIERS = ("初级", "中级", "高级", "高级pro")
+TIERS = ("初级", "中级", "高级", "高级pro", "监控")
+LOOK_TIER = "监控"
 
 
 def attack_tier(tier: str) -> bool:
@@ -1269,14 +1265,19 @@ def base_tier(tier: str) -> bool:
     return (tier or "") == "高级pro"
 
 
+def look_tier(tier: str) -> bool:
+    """监控等级不绑定攻打 QQ。进来可以查敌人页码，也可以监控敌人。"""
+    return (tier or "") == LOOK_TIER
+
+
 def can_watch(user: dict) -> bool:
-    """管理员始终可以监控敌人。别的账号要单独打开。"""
-    return bool(user.get("admin")) or bool(user.get("watch_on"))
+    """管理员始终可以监控敌人。别的账号要单独打开，监控等级直接可以。"""
+    return bool(user.get("admin")) or bool(user.get("watch_on")) or look_tier(user.get("tier") or "")
 
 
 def can_page(user: dict) -> bool:
-    """查敌人在城市第几页。管理员也能查。只开这项的账号不能用监控敌人。"""
-    return bool(user.get("admin")) or bool(user.get("page_on"))
+    """查敌人在城市第几页。只有监控等级可以，不跟着管理员或监控敌人的勾选走。"""
+    return look_tier(user.get("tier") or "")
 
 
 def user_tier(user_id: int) -> str:
@@ -1420,11 +1421,12 @@ def create_user(username: str, password: str, expires_at: str = "", tier: str = 
     """创建账号。用户名已存在返回 None。expires_at 为北京时间日期，空表示不限期。"""
     conn = connect()
     try:
+        picked = tier or "初级"
         cur = conn.execute(
-            "INSERT INTO app_user(username, password_hash, expires_at, tier, hold_all, created_at) "
-            "VALUES (?,?,?,?,1,?)",
+            "INSERT INTO app_user(username, password_hash, expires_at, tier, hold_all, region, created_at) "
+            "VALUES (?,?,?,?,1,?,?)",
             (username, _password_hash(password), (expires_at or "").strip(),
-             tier or "初级", now_ts()))
+             picked, 1 if look_tier(picked) else 0, now_ts()))
         conn.commit()
         return int(cur.lastrowid)
     except sqlite3.IntegrityError:
@@ -1447,11 +1449,18 @@ def set_user_admin(username: str, on: bool) -> bool:
 
 
 def set_user_tier(username: str, tier: str) -> bool:
-    """把账号标成初级、中级、高级或高级pro。没有这个用户返回 False。"""
+    """把账号标成初级、中级、高级、高级pro 或监控。没有这个用户返回 False。"""
     conn = connect()
     try:
-        cur = conn.execute(
-            "UPDATE app_user SET tier=? WHERE username=?", (tier, username))
+        if look_tier(tier):
+            cur = conn.execute(
+                "UPDATE app_user SET tier=?, "
+                "region=CASE WHEN IFNULL(region,0)=0 THEN 1 ELSE region END "
+                "WHERE username=?",
+                (tier, username))
+        else:
+            cur = conn.execute(
+                "UPDATE app_user SET tier=? WHERE username=?", (tier, username))
         conn.commit()
         return cur.rowcount > 0
     finally:
@@ -1512,11 +1521,18 @@ def set_member_tier(user_id: int, tier: str) -> str:
         return "没有这个账号"
     tier = str(tier or "").strip()
     if tier not in TIERS:
-        return "会员等级只能是初级、中级、高级、高级pro"
+        return "会员等级只能是初级、中级、高级、高级pro、监控"
     conn = connect()
     try:
-        cur = conn.execute(
-            "UPDATE app_user SET tier=? WHERE id=?", (tier, user_id))
+        if look_tier(tier):
+            cur = conn.execute(
+                "UPDATE app_user SET tier=?, "
+                "region=CASE WHEN IFNULL(region,0)=0 THEN 1 ELSE region END "
+                "WHERE id=?",
+                (tier, user_id))
+        else:
+            cur = conn.execute(
+                "UPDATE app_user SET tier=? WHERE id=?", (tier, user_id))
         conn.commit()
         if cur.rowcount != 1:
             return "没有这个账号"
@@ -1644,8 +1660,7 @@ def list_members() -> list:
             "IFNULL(lock_cards,3), IFNULL(modo_cards,0), IFNULL(region,0), "
             "IFNULL(off_at,''), IFNULL(attack_qq,''), IFNULL(daily_at,''), "
             "storm_cap, IFNULL(storm_used,0), IFNULL(storm_day,''), "
-            "IFNULL(modo_at,''), IFNULL(desk_test,0), IFNULL(watch_on,0), "
-            "IFNULL(page_on,0) "
+            "IFNULL(modo_at,''), IFNULL(desk_test,0), IFNULL(watch_on,0) "
             "FROM app_user ORDER BY id").fetchall()
     finally:
         conn.close()
@@ -1677,7 +1692,6 @@ def list_members() -> list:
             "modo_at": str(row[23] or "").strip(),
             "desk_test": bool(row[24]),
             "watch_on": bool(row[25]),
-            "page_on": bool(row[26]),
         })
     return items
 
@@ -1730,7 +1744,7 @@ def admin_create_member(username: str, password: str, tier: str = "初级",
     if len(password) < 6 or len(password) > 72:
         return "密码至少 6 位"
     if tier not in TIERS:
-        return "会员等级只能是初级、中级、高级、高级pro"
+        return "会员等级只能是初级、中级、高级、高级pro、监控"
     if expires_at:
         try:
             day = datetime.strptime(expires_at, "%Y-%m-%d").date()
@@ -1867,8 +1881,7 @@ def user_by_token(token: str, allow_expired: bool = False):
             "IFNULL(u.retreat_mode,'hops'), IFNULL(u.retreat_hops,3), IFNULL(u.retreat_city,0), "
             "IFNULL(u.retreat_fail,0), "
             "IFNULL(u.lock_cards,3), IFNULL(u.modo_cards,0), IFNULL(u.region,0), "
-            "IFNULL(u.off_at,''), IFNULL(u.desk_test,0), IFNULL(u.watch_on,0), "
-            "IFNULL(u.page_on,0) "
+            "IFNULL(u.off_at,''), IFNULL(u.desk_test,0), IFNULL(u.watch_on,0) "
             "FROM app_session s JOIN app_user u ON u.id=s.user_id WHERE s.token=?",
             (token,)).fetchone()
         if not row or (account_expired(row[3]) and not allow_expired):
@@ -1887,8 +1900,7 @@ def user_by_token(token: str, allow_expired: bool = False):
                 "region": int(row[16] or 0),
                 "off_at": str(row[17] or "").strip(),
                 "desk_test": bool(row[18]),
-                "watch_on": bool(row[19]),
-                "page_on": bool(row[20])}
+                "watch_on": bool(row[19])}
     finally:
         conn.close()
 
@@ -3709,25 +3721,6 @@ def clear_fight_plan(user_id: int = 0) -> dict:
                 "officer": bool(saved.get("prio_officer")),
                 "only_officer": bool(saved.get("officer_only")),
             }}
-
-
-def set_member_page(user_id: int, on: bool) -> str:
-    """给这个登录账号打开或关掉查敌人页码。成功返回空字符串。"""
-    user_id = int(user_id or 0)
-    if user_id <= 0:
-        return "没有这个账号"
-    conn = connect()
-    try:
-        cur = conn.execute(
-            "UPDATE app_user SET page_on=? WHERE id=?",
-            (1 if on else 0, user_id))
-        if cur.rowcount != 1:
-            conn.commit()
-            return "没有这个账号"
-        conn.commit()
-    finally:
-        conn.close()
-    return ""
 
 
 def set_member_watch(user_id: int, on: bool) -> str:

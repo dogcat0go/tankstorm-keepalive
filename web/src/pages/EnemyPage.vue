@@ -34,7 +34,7 @@ function line() {
 <template>
   <section>
     <h2>查敌人页码</h2>
-    <p class="muted">按这座城最近一次扫描。页码和监控敌人一样，扫描从 0 起，这里显示加 1。</p>
+    <p class="muted">1 区。按这座城最近一次扫描。页码和监控敌人一样，扫描从 0 起，这里显示加 1。</p>
     <p v-if="err && errAt === 'epage'" class="err">{{ err }}</p>
     <form @submit.prevent="submit().catch((e) => showErr(e.message, 'epage'))">
       <label>城市
