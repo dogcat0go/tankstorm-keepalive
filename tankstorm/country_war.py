@@ -219,7 +219,9 @@ def _nap_here(sock, rec, country, wait):
 
 BAG_USE_OPCODE = "0440"       # RceBagItemUse
 BAG_LST = "RseBagItemLst"
+AP_CARD_ITEM_ID = 40003       # 行动力恢复卡，用掉后只把行动力补满
 CARD_ITEM_ID = 40004          # 国战恢复卡，抓包实测：用掉后行动力与士气全满
+AP_CARD_DEFAULT = 500         # 士气高于这个数，优先用行动力恢复卡
 
 
 def _find_bag_item(rec, item_id):
@@ -263,17 +265,67 @@ def _use_recovery_card(sock, rec, item_id, lock_meter=True):
     slot, count = _find_bag_item(rec, item_id)
     if slot is None:
         return False, f"背包里没读到物品 {item_id}（读不到就不用）"
+    name = _card_name(item_id)
     if count <= 0:
-        return False, f"国战恢复卡已用完（背包剩 {count} 张）"
+        return False, f"{name}已用完（背包剩 {count} 张）"
     # 2026-10-29 21:57 国战里点恢复卡：count=1、itemID、optType=7，不带槽位。回包 ret=0。
     # 背包里点是另一条：带槽位、optType=0。这里走国战这条。
+    # 行动力恢复卡是同一条，itemID 换成 40003。
     body = encode_message({3: ("int32", 1),
                            5: ("int32", item_id), 7: ("int32", 7)},
                           omit_zero=False)
     sender.send_frame(sock, BAG_USE_OPCODE, body, rec.rc4_c2s)
     if lock_meter and citydb.lock_cards_active():
         citydb.note_lock_card()
-    return True, f"已用掉 1 张国战恢复卡（用前背包有 {count} 张）"
+    return True, f"已用掉 1 张{name}（用前背包有 {count} 张）"
+
+
+def _card_name(item_id) -> str:
+    if int(item_id or 0) == AP_CARD_ITEM_ID:
+        return "行动力恢复卡"
+    return "国战恢复卡"
+
+
+def _morale_of(panel):
+    morale = _read_path(panel, F_MORALE) if isinstance(panel, dict) else None
+    if isinstance(morale, bool) or not isinstance(morale, int):
+        return None
+    return morale
+
+
+def _use_ap_card(sock, rec, morale, lock_meter=True, country_item=None):
+    """行动力不够时按士气选一张卡。返回 (是否发出, 说明)。
+
+    士气高于高级配置里的数，优先行动力恢复卡。不高于，或没读到士气，用国战恢复卡。
+    优先的那种背包里没有，再用另一种。两种都没有就不发。
+    """
+    from . import citydb
+
+    country_item = int(country_item or CARD_ITEM_ID)
+    line = citydb.ap_card_line()
+    known = isinstance(morale, int) and not isinstance(morale, bool)
+    high = known and morale > line
+    if country_item == AP_CARD_ITEM_ID:
+        order = (country_item,)
+    elif high:
+        order = (AP_CARD_ITEM_ID, country_item)
+    else:
+        order = (country_item, AP_CARD_ITEM_ID)
+    chosen = None
+    for item in order:
+        _slot, count = _find_bag_item(rec, item)
+        if _slot is not None and count > 0:
+            chosen = item
+            break
+    if chosen is None:
+        if high:
+            why = f"士气 {morale} 高于 {line}，优先行动力恢复卡"
+        elif known:
+            why = f"士气 {morale} 不高于 {line}，用国战恢复卡"
+        else:
+            why = "没读到士气，用国战恢复卡"
+        return False, why + "；背包里两种恢复卡都没有"
+    return _use_recovery_card(sock, rec, chosen, lock_meter=lock_meter)
 
 
 def _fields(type_, country=0, city=0, atk=None, check=False, page=0, gift=0):
@@ -724,7 +776,7 @@ def _loop(rec, sock, rounds, country, npc_country, npc_city, cooldown, out,
                     why += "；未开启自动使用国战恢复卡"
                 out["停止原因"] = why
                 break
-            sent, msg = _use_recovery_card(sock, rec, card_item)
+            sent, msg = _use_ap_card(sock, rec, _morale_of(panel), country_item=card_item)
             log.info("[国战] 行动力不足，%s", msg)
             if not sent:
                 out["停止原因"] = f"行动力只剩 {power}，且{msg}"
@@ -1627,7 +1679,8 @@ def _attack_player(rec, sock, my, uid, times, act, name, cost, cooldown, out,
                                       f"本次已用 {used}/{card_limit} 张恢复卡")
                     break
             else:
-                sent, msg = _use_recovery_card(sock, rec, card_item)
+                sent, msg = _use_ap_card(
+                    sock, rec, _morale_of(panel), country_item=card_item)
                 log.info("[打人] 行动力 %s < 15，%s（%d/%d）",
                          power, msg, used + (1 if sent else 0), card_limit)
                 if sent:
@@ -2617,7 +2670,7 @@ def _low_stamina(power, need=0) -> str:
     return "体力不够"
 
 
-def _spend_move_card(sock, rec, config, cards, power, need=0):
+def _spend_move_card(sock, rec, config, cards, power, need=0, morale=None):
     """移动或后退体力不够时用一张恢复卡。返回 (是否用上, 停手说明)。"""
     conf = (config or {}).get("国战") or {}
     item = int(conf.get("国战恢复卡物品ID") or CARD_ITEM_ID)
@@ -2626,7 +2679,7 @@ def _spend_move_card(sock, rec, config, cards, power, need=0):
     used = int((box or {}).get("used") or 0)
     if used >= limit:
         return False, _low_stamina(power, need) + f"；本次已用 {used}/{limit} 张恢复卡"
-    sent, msg = _use_recovery_card(sock, rec, item)
+    sent, msg = _use_ap_card(sock, rec, morale, country_item=item)
     if not sent:
         return False, _low_stamina(power, need) + f"；{msg}"
     if box is not None:
@@ -2675,7 +2728,8 @@ def _commit_move(sock, rec, city, owner, my=0, config=None, cards=None):
         short = (isinstance(power, int) and not isinstance(power, bool)
                  and need > 0 and power < need)
         if short and not refilled:
-            ok, why = _spend_move_card(sock, rec, config, cards, power, need)
+            ok, why = _spend_move_card(
+                sock, rec, config, cards, power, need, info.get("morale"))
             if not ok:
                 return None, why
             refilled = True
@@ -2703,7 +2757,8 @@ def _commit_move(sock, rec, city, owner, my=0, config=None, cards=None):
         if got.get("ret") == 9:
             if refilled:
                 return None, _low_stamina(power)
-            ok, why = _spend_move_card(sock, rec, config, cards, power, need)
+            ok, why = _spend_move_card(
+                sock, rec, config, cards, power, need, info.get("morale"))
             if not ok:
                 return None, why
             refilled = True

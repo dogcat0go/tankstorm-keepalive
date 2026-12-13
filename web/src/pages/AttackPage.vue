@@ -15,6 +15,7 @@ const clearRetreatHops = defineModel("clearRetreatHops", { type: String, require
 const clearRetreatCity = defineModel("clearRetreatCity", { type: String, required: true });
 const clearRetreatFail = defineModel("clearRetreatFail", { type: Boolean, required: true });
 const awayMorale = defineModel("awayMorale", { type: String, required: true });
+const apCardLine = defineModel("apCardLine", { type: String, required: true });
 const prioUid = defineModel("prioUid", { type: String, required: true });
 const prioRank = defineModel("prioRank", { type: String, required: true });
 const prioVip = defineModel("prioVip", { type: Boolean, required: true });
@@ -126,6 +127,11 @@ function fightingLine(it) {
           <label>士气低于<input v-model="awayMorale" class="mins" inputmode="numeric" required /></label>
         </form>
         <p class="muted">有国战订单时先看一次当前士气和所在城市。人不在本国首都，也不在和首都相邻的城里，士气低于这个数，就开一张恢复卡。填 0 不补。本国首都和相邻城里不走这一条，仍只用行动力补士气。保存和下面的清城配置一起生效。</p>
+        <form class="lock-row" @submit.prevent="saveClearPlan().catch((e) => showErr(e.message))">
+          <span class="switch">行动力恢复卡</span>
+          <label>士气高于<input v-model="apCardLine" class="mins" inputmode="numeric" required /></label>
+        </form>
+        <p class="muted">行动力不够、要开恢复卡时看当前士气。高于这个数，优先用行动力恢复卡，只补行动力。不高于，或没读到士气，用国战恢复卡，行动力和士气一起补。默认 500。优先的那种背包里没有，就用另一种。填 1030 就总是用国战恢复卡。出城补士气、城外士气太低，仍只用国战恢复卡。保存和下面的清城配置一起生效。</p>
         <form class="lock-row" @submit.prevent="saveClearPlan().catch((e) => showErr(e.message))">
           <span class="switch">清城扫页</span>
           <label class="choice"><input type="radio" value="head" v-model="clearMode" />前5页</label>

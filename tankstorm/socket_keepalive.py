@@ -1731,7 +1731,7 @@ def run_move_once(qq, config: dict, city_id, sweep=False, country=0) -> int:
 def _cards_used_up(reason: str) -> bool:
     """这一单的恢复卡额度用完了，或者背包里已经没有。算打完，不算没打成。"""
     text = str(reason or "")
-    if "国战恢复卡已用完" in text:
+    if "恢复卡已用完" in text or "两种恢复卡都没有" in text:
         return True
     if "恢复卡" in text and "达到上限" in text:
         return True

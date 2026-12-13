@@ -192,6 +192,7 @@ def _user_out(user: dict) -> dict:
         "clear_prio_officer": bool(plan.get("prio_officer")),
         "clear_officer_only": bool(plan.get("officer_only")),
         "away_morale": int(plan.get("away_morale") if plan.get("away_morale") is not None else 100),
+        "ap_card_line": int(plan.get("ap_card_line") if plan.get("ap_card_line") is not None else 500),
         "modo_cards": int(user.get("modo_cards") or 0),
         "region": int(user.get("region") or 0),
         "off_at": user.get("off_at") or "",
@@ -1367,7 +1368,7 @@ def _handler(config: dict):
                         data.get("retreat_hops"), data.get("retreat_city"),
                         data.get("retreat_fail"), data.get("away_morale"),
                         data.get("prio_vip"), data.get("prio_officer"),
-                        data.get("officer_only"))
+                        data.get("officer_only"), data.get("ap_card_line"))
                     if why:
                         raise ValueError(why)
                     saved = citydb.user_by_token(_cookie_token(self)) or user
