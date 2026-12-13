@@ -169,7 +169,7 @@ def _user_out(user: dict) -> dict:
         "admin": bool(user.get("admin")),
         "watch_on": bool(user.get("watch_on")),
         "watch": citydb.can_watch(user),
-        "page_on": bool(user.get("page_on")),
+        "look": citydb.look_tier(user.get("tier") or ""),
         "auto_lock": bool(user.get("auto_lock")),
         "hold_min": int(user.get("hold_min") or 0),
         "hold_all": bool(user.get("hold_all")),
@@ -550,7 +550,7 @@ def _feature_words(data: dict, note: dict) -> None:
         return
     tier = str(data.get("tier") or "").strip()
     if tier not in citydb.TIERS:
-        raise ValueError("会员等级只能是初级、中级、高级、高级pro")
+        raise ValueError("会员等级只能是初级、中级、高级、高级pro、监控")
     note["tier"] = tier
 
 
@@ -585,7 +585,7 @@ def _handler(config: dict):
                     _json(self, 401, {"error": "请先登录"})
                     return
                 if not int(user.get("region") or 0):
-                    if user.get("page_on") and not citydb.can_watch(user):
+                    if citydb.look_tier(user.get("tier")) and not user.get("admin"):
                         citydb.set_user_region(user["id"], 1)
                         user["region"] = 1
                     else:
@@ -1468,23 +1468,6 @@ def _handler(config: dict):
                         return
                     city_id, uid = _pair(data)
                     _json(self, 200, citydb.enemy_page(city_id, uid))
-                elif path == "/api/admin/members/page":
-                    if not user.get("admin"):
-                        _json(self, 403, {"error": "只有管理员能改查页码权限"})
-                        return
-                    try:
-                        user_id = int(str(data.get("user_id", "")).strip())
-                    except (TypeError, ValueError):
-                        raise ValueError("账号编号不对") from None
-                    raw = data.get("on")
-                    if isinstance(raw, str):
-                        on = raw.strip().lower() in ("1", "true", "on", "开")
-                    else:
-                        on = bool(raw)
-                    why = citydb.set_member_page(user_id, on)
-                    if why:
-                        raise ValueError(why)
-                    _json(self, 200, {"ok": True, "members": _member_views()})
                 elif path == "/api/admin/members/watch":
                     if not user.get("admin"):
                         _json(self, 403, {"error": "只有管理员能改监控敌人权限"})
@@ -2005,7 +1988,7 @@ def _announce(host, port, config):
         log.warning("注册口令是空的，公网上任何人都能注册。填 config「订阅.注册口令」")
     if not _register_open(config):
         log.info("注册已关闭。添加账号：python3 web.py --add-user 用户名 --password 密码 --expires 2026-12-31 --tier 中级")
-        log.info("改订阅档：python3 web.py --set-tier 用户名 初级|中级|高级|高级pro。中级及以上可提交远程扫码攻打。自动索敌、自动锁敌和清城高级配置要高级或高级pro。活动助手和基地战只要高级pro。公会战役从初级就能用")
+        log.info("改订阅档：python3 web.py --set-tier 用户名 初级|中级|高级|高级pro|监控。中级及以上可提交远程扫码攻打。自动索敌、自动锁敌和清城高级配置要高级或高级pro。活动助手和基地战只要高级pro。公会战役从初级就能用。监控不绑定攻打 QQ，进来可以查敌人页码和监控敌人")
         log.info("扫描安排：python3 web.py --set-admin 用户名 开。该账号登录后打开 /admin。扫描安排和扫描号登录二维码都在「扫描号」一栏")
     log.info("密码登录测试页：/pwd-lab（只要管理员。独立票据，不绑攻打号）")
     log.info("截图显形：/mark（只要管理员。把手机或电脑截图放进去，用蓝色掩膜读出账号）")

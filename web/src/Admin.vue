@@ -33,7 +33,7 @@ const pwdDraft = ref({});
 const pwdBusy = ref(0);
 const pwdErr = ref({});
 const pwdNote = ref({});
-const TIERS = ["初级", "中级", "高级", "高级pro"];
+const TIERS = ["初级", "中级", "高级", "高级pro", "监控"];
 const clearing = ref(0);
 const deleting = ref(0);
 const memberErr = ref("");
@@ -581,18 +581,6 @@ async function loadMembers() {
   paintMembers(data.members);
 }
 
-async function savePage(m, event) {
-  const on = !!(event.target && event.target.checked);
-  err.value = "";
-  try {
-    const data = await api("/api/admin/members/page", { user_id: m.id, on });
-    paintMembers(data.members);
-  } catch (e) {
-    if (event.target) event.target.checked = !!m.page_on;
-    err.value = e.message || "请求失败";
-  }
-}
-
 async function saveWatch(m, event) {
   const on = !!(event.target && event.target.checked);
   err.value = "";
@@ -1002,7 +990,7 @@ onUnmounted(() => {
         <button type="button" role="tab" :aria-selected="sheet === 'desk'" :class="{ ghost: sheet !== 'desk' }" @click="sheet = 'desk'">指挥测试</button>
       </div>
       <template v-if="sheet === 'members'">
-      <p class="muted">看每个登录账号自己改过的配置。清空后回到默认，档位、有效期、管理、指挥测试、攻打 QQ 和超级强攻拒绝上限不动。点「会员等级」可以改成初级、中级、高级或高级pro。点「有效期」可以设为过期、延长一个月，或改成指定日期。点「改密码」给忘记密码的成员设一个新密码，这个账号已有的登录会退出，之后用新密码登录。过期账号默认不显示，有效期当天仍然有效，没填有效期的一直显示。每页 20 个，点表头可以排序。创建账号不带管理权限，有效期留空就是不限期。删除会连订单、订阅和登录一起去掉，当前登录的管理员不能删自己。</p>
+      <p class="muted">看每个登录账号自己改过的配置。清空后回到默认，档位、有效期、管理、指挥测试、攻打 QQ 和超级强攻拒绝上限不动。点「会员等级」可以改成初级、中级、高级、高级pro 或监控。监控不绑定攻打 QQ，进来可以查敌人页码和监控敌人。点「有效期」可以设为过期、延长一个月，或改成指定日期。点「改密码」给忘记密码的成员设一个新密码，这个账号已有的登录会退出，之后用新密码登录。过期账号默认不显示，有效期当天仍然有效，没填有效期的一直显示。每页 20 个，点表头可以排序。创建账号不带管理权限，有效期留空就是不限期。删除会连订单、订阅和登录一起去掉，当前登录的管理员不能删自己。</p>
       <form class="filters" @submit.prevent="createMember()">
         <label>用户名<input v-model="newName" autocomplete="off" required /></label>
         <label>密码<input v-model="newPassword" type="password" autocomplete="new-password" required /></label>
@@ -1094,7 +1082,7 @@ onUnmounted(() => {
               </tr>
               <tr v-if="openTier === m.id">
                 <td colspan="7" class="member-cfg member-expiry">
-                  <p>当前：{{ m.tier || "初级" }}。中级起可以远程扫码攻打。高级再加上自动索敌、自动锁敌和清城高级配置。高级pro再加上活动助手和基地战。公会战役从初级就能用。</p>
+                  <p>当前：{{ m.tier || "初级" }}。中级起可以远程扫码攻打。高级再加上自动索敌、自动锁敌和清城高级配置。高级pro再加上活动助手和基地战。公会战役从初级就能用。监控不绑定攻打 QQ，进来可以查敌人页码和监控敌人。</p>
                   <form class="expiry-actions" @submit.prevent="saveTier(m)">
                     <label>会员等级
                       <select v-model="tierDraft[m.id]">
@@ -1187,12 +1175,7 @@ onUnmounted(() => {
                     <input type="checkbox" :checked="!!m.watch_on" @change="saveWatch(m, $event)" />
                     监控敌人
                   </label>
-                  <p class="muted">默认关。管理员始终可用。勾上后这个账号也能看到并使用监控敌人。</p>
-                  <label class="choice">
-                    <input type="checkbox" :checked="!!m.page_on" @change="savePage(m, $event)" />
-                    查敌人页码
-                  </label>
-                  <p class="muted">默认关。只给查这个人在这座城的第几页，不能订阅、锁敌、索敌，也不能改恢复卡和打完后退。</p>
+                  <p class="muted">默认关。管理员始终可用。勾上后这个账号也能看到并使用监控敌人，仍然要绑定攻打 QQ。查页码不在这里开，把会员等级改成监控。</p>
                   <form class="storm-cap" @submit.prevent="saveStormCap(m)">
                     <label>每日上限
                       <input v-model="m.storm_cap_text" inputmode="numeric" placeholder="不拒绝" />
