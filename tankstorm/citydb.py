@@ -113,6 +113,7 @@ CREATE TABLE IF NOT EXISTS app_user (
     clear_retreat_fail INTEGER NOT NULL DEFAULT 0,
     modo_cards      INTEGER NOT NULL DEFAULT 0,
     away_morale     INTEGER NOT NULL DEFAULT 100,
+    ap_card_line    INTEGER NOT NULL DEFAULT 500,
     clear_prio_vip  INTEGER NOT NULL DEFAULT 0,
     clear_prio_officer INTEGER NOT NULL DEFAULT 0,
     clear_officer_only INTEGER NOT NULL DEFAULT 0,
@@ -568,6 +569,10 @@ def connect(readonly=False, timeout=15):
             if ucols and "away_morale" not in ucols:
                 setup.execute(
                     "ALTER TABLE app_user ADD COLUMN away_morale INTEGER NOT NULL DEFAULT 100")
+                setup.commit()
+            if ucols and "ap_card_line" not in ucols:
+                setup.execute(
+                    "ALTER TABLE app_user ADD COLUMN ap_card_line INTEGER NOT NULL DEFAULT 500")
                 setup.commit()
             if ucols and "clear_prio_vip" not in ucols:
                 setup.execute(
@@ -1683,7 +1688,7 @@ def reset_member_settings(user_id: int) -> str:
             "lock_cards=3, "
             "clear_mode='head', clear_from=1, clear_to=5, clear_wait=0, clear_scan=0, "
             "clear_retreat_mode='off', clear_retreat_hops=3, clear_retreat_city=0, "
-            "clear_retreat_fail=0, modo_cards=0, away_morale=100, "
+            "clear_retreat_fail=0, modo_cards=0, away_morale=100, ap_card_line=500, "
             "clear_prio_vip=0, clear_prio_officer=0, clear_officer_only=0, daily_switch=NULL, "
             "daily_at='', daily_last='', modo_at='', modo_last='', off_at='', "
             "open_cards='', clean_items='', drop_items='' "
@@ -3310,6 +3315,19 @@ def storm_rejects_day(user_id: int) -> int:
     return int(row[0] or 0) if row else 0
 
 
+def _parse_ap_card_line(value):
+    """士气高于这个数，行动力不够时优先用行动力恢复卡。"""
+    if value is None or str(value).strip() == "":
+        return None, "行动力恢复卡要填士气"
+    try:
+        n = int(str(value).strip())
+    except (TypeError, ValueError, AttributeError):
+        return None, "行动力恢复卡的士气要是数字"
+    if n < 0 or n > 1030:
+        return None, "行动力恢复卡的士气要是 0 到 1030"
+    return n, ""
+
+
 def _parse_away_morale(value):
     """城外士气低于这个数就开一张恢复卡。0 表示不补。"""
     if value is None or str(value).strip() == "":
@@ -3326,7 +3344,8 @@ def _parse_away_morale(value):
 def set_clear_plan(user_id: int, mode, page_from, page_to, priority,
                    wait_min=0, scan_sec=0, retreat_mode="off", retreat_hops=3,
                    retreat_city=0, retreat_fail=False, away_morale=100,
-                   prio_vip=False, prio_officer=False, officer_only=False) -> str:
+                   prio_vip=False, prio_officer=False, officer_only=False,
+                   ap_card_line=500) -> str:
     """清城高级配置。前 5 页，或一个页码范围。优先 UID 最多 50 个。
 
     wait_min 是空城后再打的分钟。0 表示空了就结束。
@@ -3390,6 +3409,9 @@ def set_clear_plan(user_id: int, mode, page_from, page_to, priority,
     line, why = _parse_away_morale(away_morale)
     if why:
         return why
+    ap_line, why = _parse_ap_card_line(ap_card_line)
+    if why:
+        return why
     flags = []
     for value in (prio_vip, prio_officer, officer_only):
         if isinstance(value, str):
@@ -3406,9 +3428,10 @@ def set_clear_plan(user_id: int, mode, page_from, page_to, priority,
         conn.execute(
             "UPDATE app_user SET clear_mode=?, clear_from=?, clear_to=?, "
             "clear_wait=?, clear_scan=?, away_morale=?, "
-            "clear_prio_vip=?, clear_prio_officer=?, clear_officer_only=? WHERE id=?",
+            "clear_prio_vip=?, clear_prio_officer=?, clear_officer_only=?, "
+            "ap_card_line=? WHERE id=?",
             (mode, start, end, wait, scan, line, vip_on, officer_on, only_on,
-             int(user_id)))
+             ap_line, int(user_id)))
         conn.execute("DELETE FROM clear_prio WHERE user_id=?", (int(user_id),))
         conn.executemany(
             "INSERT INTO clear_prio(user_id, uid, rank, seq) VALUES (?,?,?,?)",
@@ -3421,7 +3444,7 @@ def set_clear_plan(user_id: int, mode, page_from, page_to, priority,
 
 def clear_settings(user_id: int = 0) -> dict:
     """这个登录账号的清城扫页和优先 UID。名单按优先级、再按添加顺序。"""
-    mode, start, end, wait, scan, away = "head", 1, 5, 0, 0, 100
+    mode, start, end, wait, scan, away, ap_line = "head", 1, 5, 0, 0, 100, 500
     back_mode, back_hops, back_city, back_fail = "off", 3, 0, False
     prio_vip, prio_officer, officer_only = False, False, False
     rows = []
@@ -3435,7 +3458,8 @@ def clear_settings(user_id: int = 0) -> dict:
                 "IFNULL(clear_retreat_mode,'off'), IFNULL(clear_retreat_hops,3), "
                 "IFNULL(clear_retreat_city,0), IFNULL(clear_retreat_fail,0), "
                 "IFNULL(away_morale,100), IFNULL(clear_prio_vip,0), "
-                "IFNULL(clear_prio_officer,0), IFNULL(clear_officer_only,0) "
+                "IFNULL(clear_prio_officer,0), IFNULL(clear_officer_only,0), "
+                "IFNULL(ap_card_line,500) "
                 "FROM app_user WHERE id=?",
                 (user_id,)).fetchone()
             if saved:
@@ -3452,6 +3476,7 @@ def clear_settings(user_id: int = 0) -> dict:
                 prio_vip = bool(saved[10])
                 prio_officer = bool(saved[11])
                 officer_only = bool(saved[12])
+                ap_line = int(saved[13] if saved[13] is not None else 500)
             rows = conn.execute(
                 "SELECT uid, rank FROM clear_prio WHERE user_id=? ORDER BY rank, seq, uid",
                 (user_id,)).fetchall()
@@ -3469,6 +3494,8 @@ def clear_settings(user_id: int = 0) -> dict:
         scan = 0
     if away < 0 or away > 1030:
         away = 100
+    if ap_line < 0 or ap_line > 1030:
+        ap_line = 500
     if back_mode not in ("off", "hops", "city"):
         back_mode = "off"
     if back_hops < 1 or back_hops > 20:
@@ -3484,6 +3511,7 @@ def clear_settings(user_id: int = 0) -> dict:
         "retreat_city": back_city,
         "retreat_fail": back_fail,
         "away_morale": away,
+        "ap_card_line": ap_line,
         "prio_vip": prio_vip,
         "prio_officer": prio_officer,
         "officer_only": officer_only,
@@ -3514,6 +3542,29 @@ def away_card_line(user_id: int = 0) -> int:
     n = int(row[0] if row and row[0] is not None else 100)
     if n < 0 or n > 1030:
         return 100
+    return n
+
+
+def ap_card_line(user_id: int = 0) -> int:
+    """行动力不够时，士气高于这个数优先用行动力恢复卡。默认 500。"""
+    if not user_id:
+        user_id = attack_context_user()
+    user_id = int(user_id or 0)
+    if not user_id:
+        return 500
+    try:
+        conn = connect(readonly=True)
+        try:
+            row = conn.execute(
+                "SELECT IFNULL(ap_card_line,500) FROM app_user WHERE id=?",
+                (user_id,)).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return 500
+    n = int(row[0] if row and row[0] is not None else 500)
+    if n < 0 or n > 1030:
+        return 500
     return n
 
 

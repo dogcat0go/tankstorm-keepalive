@@ -75,6 +75,7 @@ const clearRetreatHops = ref("3");
 const clearRetreatCity = ref("0");
 const clearRetreatFail = ref(false);
 const awayMorale = ref("100");
+const apCardLine = ref("500");
 const clearRows = ref([]);
 const clearNote = ref("");
 const prioUid = ref("");
@@ -1281,6 +1282,7 @@ function takeUser(user) {
   clearRetreatCity.value = String(user.clear_retreat_city || 0);
   clearRetreatFail.value = !!user.clear_retreat_fail;
   awayMorale.value = String(user.away_morale ?? 100);
+  apCardLine.value = String(user.ap_card_line ?? 500);
   prioVip.value = !!user.clear_prio_vip;
   prioOfficer.value = !!user.clear_prio_officer;
   officerOnly.value = !!user.clear_officer_only;
@@ -1344,6 +1346,7 @@ async function saveClearPlan() {
     retreat_city: clearRetreatCity.value,
     retreat_fail: clearRetreatFail.value,
     away_morale: awayMorale.value,
+    ap_card_line: apCardLine.value,
     prio_vip: prioVip.value,
     prio_officer: prioOfficer.value,
     officer_only: officerOnly.value,
@@ -2080,6 +2083,7 @@ onUnmounted(() => {
         v-model:clear-retreat-city="clearRetreatCity"
         v-model:clear-retreat-fail="clearRetreatFail"
         v-model:away-morale="awayMorale"
+        v-model:ap-card-line="apCardLine"
         v-model:prio-uid="prioUid"
         v-model:prio-rank="prioRank"
         v-model:prio-vip="prioVip"
