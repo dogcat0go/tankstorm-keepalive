@@ -581,6 +581,18 @@ async function loadMembers() {
   paintMembers(data.members);
 }
 
+async function savePage(m, event) {
+  const on = !!(event.target && event.target.checked);
+  err.value = "";
+  try {
+    const data = await api("/api/admin/members/page", { user_id: m.id, on });
+    paintMembers(data.members);
+  } catch (e) {
+    if (event.target) event.target.checked = !!m.page_on;
+    err.value = e.message || "请求失败";
+  }
+}
+
 async function saveWatch(m, event) {
   const on = !!(event.target && event.target.checked);
   err.value = "";
@@ -1176,6 +1188,11 @@ onUnmounted(() => {
                     监控敌人
                   </label>
                   <p class="muted">默认关。管理员始终可用。勾上后这个账号也能看到并使用监控敌人。</p>
+                  <label class="choice">
+                    <input type="checkbox" :checked="!!m.page_on" @change="savePage(m, $event)" />
+                    查敌人页码
+                  </label>
+                  <p class="muted">默认关。只给查这个人在这座城的第几页，不能订阅、锁敌、索敌，也不能改恢复卡和打完后退。</p>
                   <form class="storm-cap" @submit.prevent="saveStormCap(m)">
                     <label>每日上限
                       <input v-model="m.storm_cap_text" inputmode="numeric" placeholder="不拒绝" />

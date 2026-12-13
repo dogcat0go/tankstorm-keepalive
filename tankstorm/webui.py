@@ -169,6 +169,7 @@ def _user_out(user: dict) -> dict:
         "admin": bool(user.get("admin")),
         "watch_on": bool(user.get("watch_on")),
         "watch": citydb.can_watch(user),
+        "page_on": bool(user.get("page_on")),
         "auto_lock": bool(user.get("auto_lock")),
         "hold_min": int(user.get("hold_min") or 0),
         "hold_all": bool(user.get("hold_all")),
@@ -1454,6 +1455,29 @@ def _handler(config: dict):
                     except (TypeError, ValueError):
                         raise ValueError("账号编号不对") from None
                     why = citydb.reset_member_settings(user_id)
+                    if why:
+                        raise ValueError(why)
+                    _json(self, 200, {"ok": True, "members": _member_views()})
+                elif path == "/api/enemy-page":
+                    if not citydb.can_page(user):
+                        _json(self, 403, {"error": "没有查敌人页码的权限"})
+                        return
+                    city_id, uid = _pair(data)
+                    _json(self, 200, citydb.enemy_page(city_id, uid))
+                elif path == "/api/admin/members/page":
+                    if not user.get("admin"):
+                        _json(self, 403, {"error": "只有管理员能改查页码权限"})
+                        return
+                    try:
+                        user_id = int(str(data.get("user_id", "")).strip())
+                    except (TypeError, ValueError):
+                        raise ValueError("账号编号不对") from None
+                    raw = data.get("on")
+                    if isinstance(raw, str):
+                        on = raw.strip().lower() in ("1", "true", "on", "开")
+                    else:
+                        on = bool(raw)
+                    why = citydb.set_member_page(user_id, on)
                     if why:
                         raise ValueError(why)
                     _json(self, 200, {"ok": True, "members": _member_views()})

@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS app_user (
     admin           INTEGER NOT NULL DEFAULT 0,
     auto_lock       INTEGER NOT NULL DEFAULT 0,
     watch_on        INTEGER NOT NULL DEFAULT 0,
+    page_on         INTEGER NOT NULL DEFAULT 0,
     hold_min        INTEGER NOT NULL DEFAULT 0,
     hold_all        INTEGER NOT NULL DEFAULT 1,
     card_max        INTEGER NOT NULL DEFAULT 100,
@@ -484,6 +485,10 @@ def connect(readonly=False, timeout=15):
             if ucols and "watch_on" not in ucols:
                 setup.execute(
                     "ALTER TABLE app_user ADD COLUMN watch_on INTEGER NOT NULL DEFAULT 0")
+                setup.commit()
+            if ucols and "page_on" not in ucols:
+                setup.execute(
+                    "ALTER TABLE app_user ADD COLUMN page_on INTEGER NOT NULL DEFAULT 0")
                 setup.commit()
             if ucols and "hold_min" not in ucols:
                 setup.execute(
@@ -1269,6 +1274,11 @@ def can_watch(user: dict) -> bool:
     return bool(user.get("admin")) or bool(user.get("watch_on"))
 
 
+def can_page(user: dict) -> bool:
+    """查敌人在城市第几页。管理员也能查。只开这项的账号不能用监控敌人。"""
+    return bool(user.get("admin")) or bool(user.get("page_on"))
+
+
 def user_tier(user_id: int) -> str:
     conn = connect(readonly=True)
     try:
@@ -1634,7 +1644,8 @@ def list_members() -> list:
             "IFNULL(lock_cards,3), IFNULL(modo_cards,0), IFNULL(region,0), "
             "IFNULL(off_at,''), IFNULL(attack_qq,''), IFNULL(daily_at,''), "
             "storm_cap, IFNULL(storm_used,0), IFNULL(storm_day,''), "
-            "IFNULL(modo_at,''), IFNULL(desk_test,0), IFNULL(watch_on,0) "
+            "IFNULL(modo_at,''), IFNULL(desk_test,0), IFNULL(watch_on,0), "
+            "IFNULL(page_on,0) "
             "FROM app_user ORDER BY id").fetchall()
     finally:
         conn.close()
@@ -1666,6 +1677,7 @@ def list_members() -> list:
             "modo_at": str(row[23] or "").strip(),
             "desk_test": bool(row[24]),
             "watch_on": bool(row[25]),
+            "page_on": bool(row[26]),
         })
     return items
 
@@ -1855,7 +1867,8 @@ def user_by_token(token: str, allow_expired: bool = False):
             "IFNULL(u.retreat_mode,'hops'), IFNULL(u.retreat_hops,3), IFNULL(u.retreat_city,0), "
             "IFNULL(u.retreat_fail,0), "
             "IFNULL(u.lock_cards,3), IFNULL(u.modo_cards,0), IFNULL(u.region,0), "
-            "IFNULL(u.off_at,''), IFNULL(u.desk_test,0), IFNULL(u.watch_on,0) "
+            "IFNULL(u.off_at,''), IFNULL(u.desk_test,0), IFNULL(u.watch_on,0), "
+            "IFNULL(u.page_on,0) "
             "FROM app_session s JOIN app_user u ON u.id=s.user_id WHERE s.token=?",
             (token,)).fetchone()
         if not row or (account_expired(row[3]) and not allow_expired):
@@ -1874,7 +1887,8 @@ def user_by_token(token: str, allow_expired: bool = False):
                 "region": int(row[16] or 0),
                 "off_at": str(row[17] or "").strip(),
                 "desk_test": bool(row[18]),
-                "watch_on": bool(row[19])}
+                "watch_on": bool(row[19]),
+                "page_on": bool(row[20])}
     finally:
         conn.close()
 
@@ -3695,6 +3709,25 @@ def clear_fight_plan(user_id: int = 0) -> dict:
                 "officer": bool(saved.get("prio_officer")),
                 "only_officer": bool(saved.get("officer_only")),
             }}
+
+
+def set_member_page(user_id: int, on: bool) -> str:
+    """给这个登录账号打开或关掉查敌人页码。成功返回空字符串。"""
+    user_id = int(user_id or 0)
+    if user_id <= 0:
+        return "没有这个账号"
+    conn = connect()
+    try:
+        cur = conn.execute(
+            "UPDATE app_user SET page_on=? WHERE id=?",
+            (1 if on else 0, user_id))
+        if cur.rowcount != 1:
+            conn.commit()
+            return "没有这个账号"
+        conn.commit()
+    finally:
+        conn.close()
+    return ""
 
 
 def set_member_watch(user_id: int, on: bool) -> str:
@@ -9301,6 +9334,46 @@ def watch_city_ids() -> list:
         conn.close()
 
 
+def shown_page(stored):
+    """扫描记的页从 0 起。监控敌人上的第几页是它加 1。没记过就是 None。"""
+    if stored is None:
+        return None
+    return int(stored) + 1
+
+
+def enemy_page(city_id, uid) -> dict:
+    """这座城扫描结果里，这个人在第几页。页码和监控敌人用的是同一个算法。"""
+    uid = str(uid or "").strip()
+    city_id = int(city_id)
+    conn = connect(readonly=True)
+    try:
+        city = conn.execute(
+            "SELECT name FROM city WHERE id=?", (city_id,)).fetchone()
+        if not city:
+            raise ValueError("这座城不在目录里")
+        row = conn.execute(
+            "SELECT name, page, fetched_at FROM player WHERE city_id=? AND uid=?",
+            (city_id, uid)).fetchone()
+    finally:
+        conn.close()
+    out = {
+        "city_id": city_id,
+        "city_name": city[0] or "",
+        "uid": uid,
+        "name": "",
+        "page": None,
+        "seen_at": "",
+        "found": False,
+    }
+    if not row:
+        return out
+    out["name"] = str(row[0] or "")
+    out["page"] = shown_page(row[1])
+    out["seen_at"] = beijing_ts(row[2] or "")
+    out["found"] = True
+    return out
+
+
 def list_watches(user_id: int) -> list:
     """这个账号的订阅现在在不在。在不在看上一轮扫描记下来的状态。"""
     conn = connect(readonly=True)
@@ -9343,7 +9416,7 @@ def list_watches(user_id: int) -> list:
             "checked": checked,
             "seen_at": beijing_ts(seen or ""),
             "city_scanned_at": beijing_ts(max(scanned) if scanned else ""),
-            "page": None if page is None else int(page) + 1,
+            "page": shown_page(page),
             "created_at": created,
             "skip": bool(int(lock_skip or 0)),
         })
@@ -9413,8 +9486,7 @@ def sync_watch(city_id: int, seen_uids, finished: bool) -> list:
                 (city_id, uid)).fetchone()
             if nrow:
                 name = str(nrow[0] or "").strip()
-                if nrow[1] is not None:
-                    page = int(nrow[1]) + 1
+                page = shown_page(nrow[1])
             if name:
                 conn.execute(
                     "UPDATE watch_sub SET name=? WHERE uid=? AND IFNULL(name,'')!=?",
