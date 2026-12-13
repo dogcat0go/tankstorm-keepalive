@@ -3718,9 +3718,16 @@ def set_member_page(user_id: int, on: bool) -> str:
         return "没有这个账号"
     conn = connect()
     try:
-        cur = conn.execute(
-            "UPDATE app_user SET page_on=? WHERE id=?",
-            (1 if on else 0, user_id))
+        if on:
+            cur = conn.execute(
+                "UPDATE app_user SET page_on=1, "
+                "region=CASE WHEN IFNULL(region,0)=0 THEN 1 ELSE region END "
+                "WHERE id=?",
+                (user_id,))
+        else:
+            cur = conn.execute(
+                "UPDATE app_user SET page_on=0 WHERE id=?",
+                (user_id,))
         if cur.rowcount != 1:
             conn.commit()
             return "没有这个账号"

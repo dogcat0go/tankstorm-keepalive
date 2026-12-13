@@ -1039,17 +1039,22 @@ function pickTab(key) {
   markAttackHere();
 }
 
+function homeTab() {
+  return pageOnly.value ? "epage" : "attack";
+}
+
 function openProfile() {
-  tab.value = tab.value === "profile" && !toolsOn.value ? "attack" : "profile";
+  tab.value = tab.value === "profile" && !toolsOn.value ? homeTab() : "profile";
   markAttackHere();
 }
 
 function openQq() {
-  tab.value = tab.value === "qq" && !toolsOn.value ? "attack" : "qq";
+  tab.value = tab.value === "qq" && !toolsOn.value ? homeTab() : "qq";
   markAttackHere();
 }
 
 const sideOn = computed(() => tab.value === "profile" || tab.value === "qq");
+const pageOnly = computed(() => !!(me.value && me.value.page_on && !me.value.watch));
 const toolsOn = computed(() => {
   const p = proc.value;
   if (!p || !p.online || p.need_login || p.phase === "login") return false;
@@ -1257,6 +1262,7 @@ function takeUser(user) {
   if (!user.base_war && (tab.value === "base" || tab.value === "activity")) tab.value = "attack";
   if (!user.watch && tab.value === "watch") tab.value = "attack";
   if (!user.page_on && tab.value === "epage") tab.value = "attack";
+  if (user.page_on && !user.watch) tab.value = "epage";
   pveStagesReady = false;
   guildAcceptReady = false;
   guildAcceptNote.value = "";
@@ -1875,6 +1881,7 @@ onUnmounted(() => {
         :show-err="showErr"
       />
       <AttackStatus
+        v-if="!pageOnly"
         v-show="!sideOn"
         :proc="proc"
         :qr-src="qrSrc"
@@ -1913,11 +1920,11 @@ onUnmounted(() => {
           <p v-for="it in floatJobs" :key="it.id">{{ it.lane === "base" ? "基地战" : "活动" }} {{ it.label }} {{ it.status }} <JobGain :detail="it.detail" /><button v-if="it.status === '排队' || it.status === '正在做'" type="button" class="ghost" @click="(it.lane === 'base' ? cancelBase(it) : cancelDaily(it)).catch((e) => showErr(e.message))">关停</button></p>
         </div>
       </div>
-      <el-menu v-if="toolsOn" class="page-nav" mode="horizontal" :ellipsis="false" :default-active="sideOn ? '' : tab" :key="tab" aria-label="功能" @select="pickTab">
-        <el-menu-item index="attack">国战助手</el-menu-item>
-        <el-menu-item index="daily">日常任务</el-menu-item>
-        <el-menu-item v-if="me && me.base_war" index="base">基地战助手</el-menu-item>
-        <el-menu-item v-if="me && me.base_war" index="activity">活动助手</el-menu-item>
+      <el-menu v-if="toolsOn || pageOnly" class="page-nav" mode="horizontal" :ellipsis="false" :default-active="sideOn ? '' : tab" :key="tab" aria-label="功能" @select="pickTab">
+        <el-menu-item v-if="!pageOnly" index="attack">国战助手</el-menu-item>
+        <el-menu-item v-if="!pageOnly" index="daily">日常任务</el-menu-item>
+        <el-menu-item v-if="!pageOnly && me && me.base_war" index="base">基地战助手</el-menu-item>
+        <el-menu-item v-if="!pageOnly && me && me.base_war" index="activity">活动助手</el-menu-item>
         <el-menu-item v-if="me && me.watch" index="watch">监控敌人</el-menu-item>
         <el-menu-item v-if="me && me.page_on" index="epage">查敌人页码</el-menu-item>
       </el-menu>
@@ -2079,7 +2086,7 @@ onUnmounted(() => {
       />
       <EnemyPage
         v-if="me && me.page_on"
-        v-show="toolsOn && tab === 'epage'"
+        v-show="(toolsOn || pageOnly) && tab === 'epage'"
         v-model:city-id="pageCity"
         v-model:uid="pageUid"
         :cities="cities"

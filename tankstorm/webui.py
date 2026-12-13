@@ -585,8 +585,12 @@ def _handler(config: dict):
                     _json(self, 401, {"error": "请先登录"})
                     return
                 if not int(user.get("region") or 0):
-                    from .socket_keepalive import schedule_region_from_login
-                    schedule_region_from_login(user["id"])
+                    if user.get("page_on") and not citydb.can_watch(user):
+                        citydb.set_user_region(user["id"], 1)
+                        user["region"] = 1
+                    else:
+                        from .socket_keepalive import schedule_region_from_login
+                        schedule_region_from_login(user["id"])
                 who = _user_out(user)
                 who["storm_day"] = citydb.storm_rejects_day(user["id"])
                 who["guides"] = _pending_guides(user)
