@@ -10,6 +10,7 @@ import DailyPage from "./pages/DailyPage.vue";
 import ActivityPage from "./pages/ActivityPage.vue";
 import BasePage from "./pages/BasePage.vue";
 import WatchPage from "./pages/WatchPage.vue";
+import EnemyPage from "./pages/EnemyPage.vue";
 import QqPage from "./pages/QqPage.vue";
 import ProfilePage from "./pages/ProfilePage.vue";
 import JobGain from "./components/JobGain.vue";
@@ -29,6 +30,8 @@ const items = ref([]);
 const cityCounts = ref([]);
 const subOpen = ref({});
 const cityId = ref("");
+const pageCity = ref("");
+const pageUid = ref("");
 const cities = ref([]);
 const uid = ref("");
 const qqTarget = ref("");
@@ -1253,6 +1256,7 @@ function takeUser(user) {
   me.value = user;
   if (!user.base_war && (tab.value === "base" || tab.value === "activity")) tab.value = "attack";
   if (!user.watch && tab.value === "watch") tab.value = "attack";
+  if (!user.page_on && tab.value === "epage") tab.value = "attack";
   pveStagesReady = false;
   guildAcceptReady = false;
   guildAcceptNote.value = "";
@@ -1441,6 +1445,11 @@ async function addSub() {
   cityId.value = "";
   uid.value = "";
   await refresh();
+}
+
+async function findEnemyPage() {
+  showErr("", "epage");
+  return api("/api/enemy-page", { city_id: pageCity.value, uid: pageUid.value });
 }
 
 async function removeSub(it) {
@@ -1910,6 +1919,7 @@ onUnmounted(() => {
         <el-menu-item v-if="me && me.base_war" index="base">基地战助手</el-menu-item>
         <el-menu-item v-if="me && me.base_war" index="activity">活动助手</el-menu-item>
         <el-menu-item v-if="me && me.watch" index="watch">监控敌人</el-menu-item>
+        <el-menu-item v-if="me && me.page_on" index="epage">查敌人页码</el-menu-item>
       </el-menu>
       <ProfilePage
         v-show="tab === 'profile'"
@@ -2065,6 +2075,18 @@ onUnmounted(() => {
         :status-of="statusOf"
         :when-of="whenOf"
         :city-text="cityText"
+        :show-err="showErr"
+      />
+      <EnemyPage
+        v-if="me && me.page_on"
+        v-show="toolsOn && tab === 'epage'"
+        v-model:city-id="pageCity"
+        v-model:uid="pageUid"
+        :cities="cities"
+        :city-label="cityLabel"
+        :find-page="findEnemyPage"
+        :err="err"
+        :err-at="errAt"
         :show-err="showErr"
       />
       <AttackPage
