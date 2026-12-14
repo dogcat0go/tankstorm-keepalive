@@ -13,6 +13,7 @@ const err = ref("");
 const cities = ref([]);
 const members = ref([]);
 const openMember = ref(0);
+const loginView = ref({});
 const openExpiry = ref(0);
 const expiryDraft = ref({});
 const expiryBusy = ref(0);
@@ -649,6 +650,13 @@ function prioTypeText(m) {
 
 function toggleMember(id) {
   openMember.value = openMember.value === id ? 0 : id;
+  if (openMember.value !== id) return;
+  api("/api/admin/members/logins?user_id=" + id).then((data) => {
+    loginView.value = { ...loginView.value, [id]: data.items || [] };
+  }).catch((e) => {
+    loginView.value = { ...loginView.value, [id]: [] };
+    err.value = e.message || "请求失败";
+  });
 }
 
 async function toggleFight(m) {
@@ -1151,6 +1159,11 @@ onUnmounted(() => {
                     参与指挥测试
                   </label>
                   <p class="muted">勾上之后，这个号在自己的页面能看到编队，可以接受邀请或退出。没勾的号看不到，也不能操作。</p>
+                  <p>最近登录</p>
+                  <p class="muted">记下登录时服务器看到的 IP、浏览器，以及这个浏览器自己的标记。网页拿不到网卡 MAC。同一个人换网络，IP 会变；同一个网络里的人，IP 可能一样。标记一样，就是同一个浏览器。</p>
+                  <p v-if="!loginView[m.id]" class="muted">读取中</p>
+                  <p v-else-if="!loginView[m.id].length" class="muted">还没有登录记录。</p>
+                  <p v-for="(row, i) in loginView[m.id] || []" :key="m.id + '-login-' + i">{{ row.at }} · {{ row.ip }} · {{ row.browser }} · 标记 {{ row.device }}</p>
                   <p>订阅 QQ：{{ m.qq_target || "—" }}</p>
                   <p>挂机：{{ m.hold_all ? "全天候" : "关" }}</p>
                   <p>定时关闭：{{ m.off_at || "未设" }}</p>
