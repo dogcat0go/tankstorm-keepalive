@@ -198,6 +198,14 @@ CREATE TABLE IF NOT EXISTS app_session (
     user_id    INTEGER NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS app_login (
+    id      INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    at      TEXT NOT NULL,
+    ip      TEXT NOT NULL,
+    device  TEXT NOT NULL,
+    agent   TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS app_clock (
     user_id    INTEGER PRIMARY KEY,
     delta_ms   INTEGER NOT NULL,
@@ -1778,7 +1786,7 @@ def delete_member(user_id: int, actor_id: int = 0) -> str:
             return "没有这个账号"
         name = row[0]
         for table in (
-            "watch_sub", "clear_prio", "app_session", "app_clock",
+            "watch_sub", "clear_prio", "app_session", "app_clock", "app_login",
             "lock_card_use", "storm_reject", "atk_order", "daily_job",
         ):
             conn.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
@@ -2009,6 +2017,72 @@ def open_session(username: str) -> str:
         return token
     finally:
         conn.close()
+
+
+def note_login(user_id: int, ip: str, device: str, agent: str) -> None:
+    """记下一次登录成功。每个账号只留最近 40 条。"""
+    user_id = int(user_id or 0)
+    if user_id <= 0:
+        return
+    conn = connect()
+    try:
+        conn.execute(
+            "INSERT INTO app_login(user_id, at, ip, device, agent) VALUES (?,?,?,?,?)",
+            (user_id, now_ts(), str(ip or "")[:64], str(device or "")[:64],
+             str(agent or "")[:300]))
+        conn.execute(
+            "DELETE FROM app_login WHERE user_id=? AND id NOT IN ("
+            "SELECT id FROM app_login WHERE user_id=? ORDER BY id DESC LIMIT 40)",
+            (user_id, user_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def list_logins(user_id: int) -> list:
+    """这个账号最近的登录。时间是北京时间。device 只给标记前 8 位。"""
+    conn = connect(readonly=True)
+    try:
+        rows = conn.execute(
+            "SELECT at, ip, device, agent FROM app_login WHERE user_id=? "
+            "ORDER BY id DESC LIMIT 15",
+            (int(user_id or 0),)).fetchall()
+    finally:
+        conn.close()
+    items = []
+    for at, ip, device, agent in rows:
+        text = agent or ""
+        if "Edg/" in text:
+            browser = "Edge"
+        elif "Chrome/" in text:
+            browser = "Chrome"
+        elif "Firefox/" in text:
+            browser = "Firefox"
+        elif "Safari/" in text:
+            browser = "Safari"
+        else:
+            browser = "其他浏览器"
+        if "Windows" in text:
+            system = "Windows"
+        elif "Android" in text:
+            system = "Android"
+        elif "iPhone" in text:
+            system = "iPhone"
+        elif "iPad" in text:
+            system = "iPad"
+        elif "Mac OS" in text:
+            system = "Mac"
+        elif "Linux" in text:
+            system = "Linux"
+        else:
+            system = ""
+        items.append({
+            "at": beijing_ts(at),
+            "ip": ip or "",
+            "device": (device or "")[:8],
+            "browser": browser + (" · " + system if system else ""),
+        })
+    return items
 
 
 def logout_token(token: str) -> None:

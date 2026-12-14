@@ -33,6 +33,7 @@ log = get_logger()
 
 _DIST = os.path.join(app_dir(), "web", "dist")
 _COOKIE = "ts_session"
+_DEVICE = "ts_device"
 _TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -67,8 +68,9 @@ def _json(handler, code, obj, cookie=None):
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Cache-Control", "no-store")
     handler.send_header("Content-Length", str(len(body)))
-    if cookie is not None:
-        handler.send_header("Set-Cookie", cookie)
+    cookies = cookie if isinstance(cookie, (list, tuple)) else ([cookie] if cookie else [])
+    for item in cookies:
+        handler.send_header("Set-Cookie", item)
     handler.end_headers()
     handler.wfile.write(body)
 
@@ -98,6 +100,63 @@ def _set_cookie(handler, token: str) -> str:
 
 def _clear_cookie() -> str:
     return f"{_COOKIE}=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax"
+
+
+def _looks_ip(text: str) -> bool:
+    if not text or len(text) > 64 or any(ch.isspace() for ch in text):
+        return False
+    if text.count(".") == 3:
+        parts = text.split(".")
+        return all(part.isdigit() and 0 <= int(part) <= 255 for part in parts)
+    return ":" in text and all(ch in "0123456789abcdefABCDEF:." for ch in text)
+
+
+def _client_ip(handler) -> str:
+    """登录时服务器看到的地址。反代优先认 X-Real-IP，其次 X-Forwarded-For 的第一段。"""
+    real = (handler.headers.get("X-Real-IP") or "").strip()
+    if _looks_ip(real):
+        return real
+    forwarded = (handler.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    if _looks_ip(forwarded):
+        return forwarded
+    host = handler.client_address[0] if handler.client_address else ""
+    return str(host or "")[:64]
+
+
+def _device_of(handler):
+    """这个浏览器的标记。没有就新发一个。返回 (标记, 要不要写 cookie)。"""
+    raw = handler.headers.get("Cookie") or ""
+    for part in raw.split(";"):
+        if "=" not in part:
+            continue
+        key, value = part.split("=", 1)
+        if key.strip() != _DEVICE:
+            continue
+        token = value.strip()
+        if 8 <= len(token) <= 64 and all(ch.isalnum() or ch in "-_" for ch in token):
+            return token, False
+    return secrets.token_urlsafe(12), True
+
+
+def _device_cookie(handler, token: str) -> str:
+    secure = (handler.headers.get("X-Forwarded-Proto") or "").lower() == "https"
+    bits = [f"{_DEVICE}={token}", "HttpOnly", "Path=/", "Max-Age=31536000", "SameSite=Lax"]
+    if secure:
+        bits.append("Secure")
+    return "; ".join(bits)
+
+
+def _login_cookies(handler, token: str):
+    who = citydb.user_by_token(token)
+    device, fresh = _device_of(handler)
+    if who:
+        citydb.note_login(
+            who["id"], _client_ip(handler), device,
+            handler.headers.get("User-Agent") or "")
+    cookies = [_set_cookie(handler, token)]
+    if fresh:
+        cookies.append(_device_cookie(handler, device))
+    return cookies
 
 
 def _read_json(handler, limit=8192):
@@ -851,6 +910,25 @@ def _handler(config: dict):
                     _json(self, 404, {"error": "没有这个账号"})
                     return
                 _json(self, 200, detail)
+                return
+            if path == "/api/admin/members/logins":
+                user = self._user()
+                if not user:
+                    _json(self, 401, {"error": "请先登录"})
+                    return
+                if not user.get("admin"):
+                    _json(self, 403, {"error": "只有管理员能看登录记录"})
+                    return
+                query = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+                try:
+                    user_id = int((query.get("user_id") or ["0"])[0])
+                except (TypeError, ValueError):
+                    _json(self, 400, {"error": "没有这个账号"})
+                    return
+                if not citydb.username_of(user_id):
+                    _json(self, 404, {"error": "没有这个账号"})
+                    return
+                _json(self, 200, {"items": citydb.list_logins(user_id)})
                 return
             if path == "/api/admin/members":
                 user = self._user()
@@ -1753,7 +1831,7 @@ def _handler(config: dict):
                 _json(self, 409, {"error": "这个用户名已经有了"})
                 return
             token = citydb.login_user(username, password)
-            _json(self, 200, {"ok": True}, cookie=_set_cookie(self, token))
+            _json(self, 200, {"ok": True}, cookie=_login_cookies(self, token))
 
         def _login(self, data):
             try:
@@ -1768,7 +1846,7 @@ def _handler(config: dict):
             if not token:
                 _json(self, 401, {"error": "用户名或密码不对"})
                 return
-            _json(self, 200, {"ok": True}, cookie=_set_cookie(self, token))
+            _json(self, 200, {"ok": True}, cookie=_login_cookies(self, token))
 
         def _attack_napcat_user(self):
             user = self._user()
