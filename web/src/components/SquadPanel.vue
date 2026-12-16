@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 
 const props = defineProps({
   squad: { type: Object, default: null },
@@ -14,6 +14,7 @@ const props = defineProps({
   showErr: { type: Function, default: null },
 });
 
+const roster = computed(() => (props.squad && props.squad.roster || []).filter((m) => m.state !== "out"));
 const squadName = ref("国战编队");
 const inviteWho = ref("");
 watch(() => props.squad && props.squad.team_id, () => {
@@ -102,7 +103,7 @@ function task(state) {
     </form>
     <p v-if="lead" class="muted">同区同国家才能邀请。还没从游戏读到国家的可以先邀请。</p>
     <div class="squad-roster">
-      <div v-for="m in squad.roster || []" :key="m.id" class="squad-member">
+      <div v-for="m in roster" :key="m.id" class="squad-member">
         <span class="who">{{ m.username }}</span>
         <span class="muted">{{ m.organizer ? "指挥者 · " : "" }}{{ m.status }} · {{ m.presence || (m.online ? "在线" : "离线") }}</span>
         <span v-if="lead || squad.self" class="muted">{{ m.here || "城市未知" }}</span>
