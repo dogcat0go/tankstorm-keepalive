@@ -918,13 +918,12 @@ onUnmounted(() => {
         <div class="desk-pop-body">
           <table v-if="lookRows.length">
             <thead>
-              <tr><th>名字</th><th>阵营</th><th>UID</th><th>等级</th><th>士气</th><th>战力</th><th></th></tr>
+              <tr><th>名字</th><th>阵营</th><th>等级</th><th>士气</th><th>战力</th><th></th></tr>
             </thead>
             <tbody>
               <tr v-for="p in lookRows" :key="p.uid">
                 <td>{{ p.name || "—" }}</td>
                 <td>{{ sideOf(p) }}</td>
-                <td>{{ p.uid }}</td>
                 <td>{{ p.lvl }}</td>
                 <td>{{ p.morale }}</td>
                 <td>{{ p.power }}</td>
