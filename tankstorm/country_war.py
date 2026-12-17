@@ -38,7 +38,9 @@ import time
 
 from . import daily as _daily
 from . import sender
-from .daily import _await_response, _beat, _nap, _read_path
+from .daily import (
+    _await_response, _beat, _drain_incoming, _nap, _read_path, _sock_local,
+    _stop_set, raise_if_stopped)
 from .log import get_logger
 from .proto_encode import encode_message
 
@@ -58,6 +60,7 @@ MORALE_PER_AP = 25   # type:9，1 点行动力补 25 士气
 SUPPLY_AP = 70       # 行动力大于这个数，才用行动力把士气补满
 WAIT_ATK = 3.0       # 扫荡/攻击回包超时，超时打下一次
 WAIT_BTL = 2.0       # 战报超时，超时打下一次
+PAGE_BURST = 10      # 专门打官员时一次先发出的页数
 
 # countryData 里这几个字段的含义由抓包的数量关系确定
 F_POWER = "countryData.field13"     # 行动力
@@ -1421,9 +1424,163 @@ def _miss_text(who, drop=None, left=None, lost=None, after=None) -> str:
     return "，".join(parts)
 
 
+def _hist_since(rec, name, since):
+    """since 之后收到的这类消息，按到达顺序。"""
+    hist = (getattr(rec, "recent", {}) or {}).get(name) or []
+    latest = (rec.latest.get(name) if rec else None) or (None, None)
+    rows = [(seq, data) for seq, data in hist
+            if seq is not None and seq > since]
+    if (latest[0] is not None and latest[0] > since
+            and all(seq != latest[0] for seq, _ in rows)):
+        rows.append(latest)
+    rows.sort(key=lambda item: item[0])
+    return rows
+
+
+def _burst_city_pages(sock, rec, country, city_id, pages, timeout=8.0):
+    """一次把这几页的翻页请求都发出去，再按页把慢慢回来的名单对上。
+
+    回包里的 pageInx 对得上就按页码收。没带回页码就按发送顺序。
+    玩家列表跟在对应页的面板回包后面。
+    返回 {页码: {"cd": 面板回包或 None, "batch": [玩家, ...]}}。
+    """
+    pages = [int(p) for p in pages]
+    out = {page: {"cd": None, "batch": []} for page in pages}
+    if not pages or rec is None:
+        return out
+    city_id = int(city_id)
+    country = int(country or 0)
+    if len(pages) > 1:
+        log.info("[打人] 一次发出第 %d–%d 页", pages[0], pages[-1])
+    first = rec.seq_mark()
+    for page in pages:
+        req_type = 3 if page == 0 else 7
+        _send(sock, rec, req_type, country=country, city=city_id, page=page)
+    unmatched = list(pages)
+    opts = {}
+    seen = set()
+
+    def _take():
+        for seq, data in _hist_since(rec, RSE, first):
+            if seq in seen or not isinstance(data, dict):
+                continue
+            if data.get("type") not in (3, 7):
+                continue
+            pg = data.get("pageInx")
+            if isinstance(pg, int) and not isinstance(pg, bool) and pg in unmatched:
+                page = pg
+            elif isinstance(pg, int) and not isinstance(pg, bool) and pg != 0:
+                seen.add(seq)
+                continue
+            elif unmatched:
+                page = unmatched[0]
+            else:
+                continue
+            unmatched.remove(page)
+            opts[page] = (seq, data)
+            seen.add(seq)
+
+    def _user_seqs():
+        seqs = []
+        for seq, data in _hist_since(rec, USER_LST, first):
+            if not isinstance(data, dict):
+                continue
+            if data.get("nCityID") not in (None, city_id):
+                continue
+            seqs.append(seq)
+        return seqs
+
+    def _need_users():
+        """人数还没到头的页，名单还没跟上来就继续等。"""
+        if unmatched or not opts:
+            return True
+        seqs = _user_seqs()
+        ordered = sorted((seq, page, data) for page, (seq, data) in opts.items())
+        for i, (seq, page, data) in enumerate(ordered):
+            cnt = data.get("userCnt")
+            if not isinstance(cnt, int) or isinstance(cnt, bool) or cnt <= page * 15:
+                continue
+            nxt = ordered[i + 1][0] if i + 1 < len(ordered) else None
+            hit = False
+            for u in seqs:
+                if u > seq and (nxt is None or u < nxt):
+                    hit = True
+                    break
+                if i == 0 and u < seq:
+                    hit = True
+                    break
+            if not hit:
+                return True
+        return False
+
+    deadline = time.time() + max(8.0, float(timeout or 8)) + 0.8 * max(0, len(pages) - 1)
+    quiet_at = None
+    last_mark = None
+    while time.time() < deadline:
+        raise_if_stopped()
+        if _stop_set():
+            raise OSError("连接中断")
+        _take()
+        mark = (len(opts), len(_user_seqs()))
+        if not _need_users() and mark == last_mark:
+            if quiet_at is None:
+                quiet_at = time.time()
+            elif time.time() - quiet_at >= 0.8:
+                break
+        else:
+            quiet_at = None
+            last_mark = mark
+        _beat()
+        try:
+            sock.settimeout(0.4)
+            data = sock.recv(8192)
+            if not data:
+                break
+        except TimeoutError:
+            continue
+        except OSError:
+            break
+        fn = getattr(_sock_local, "on_recv", None)
+        if fn is not None:
+            fn(data)
+        _drain_incoming()
+    _take()
+    order = sorted(((seq, page) for page, (seq, _data) in opts.items()),
+                   key=lambda item: item[0])
+    buckets = {page: [] for page in pages}
+    if order:
+        first_page = order[0][1]
+        for seq, data in _hist_since(rec, USER_LST, first):
+            if not isinstance(data, dict):
+                continue
+            cid = data.get("nCityID")
+            if cid not in (None, city_id):
+                continue
+            page = first_page
+            for oseq, opage in order:
+                if oseq < seq:
+                    page = opage
+                else:
+                    break
+            buckets[page].extend(_users_in(data))
+    for page in pages:
+        got = opts.get(page)
+        seen_uid = set()
+        batch = []
+        for player in buckets.get(page) or []:
+            key = player.get("uid") or id(player)
+            if key in seen_uid:
+                continue
+            seen_uid.add(key)
+            batch.append(player)
+        out[page] = {"cd": got[1] if got else None, "batch": batch}
+    return out
+
+
 def _turn_pages_for(sock, rec, owner, city, uid, page, user_cnt):
     """这一页没有要打的人。先翻后面的页，翻完再从第 0 页找到这一页前面。
 
+    一次先发 10 页，回包到了再按页找人。
     找到就返回 (页码, 玩家, 归属国)。城翻完还没有就返回 None。
     该停手时返回 ("halt", 原因, 归属国)。调用前当前页已经看过。
     """
@@ -1477,25 +1634,67 @@ def _turn_pages_for(sock, rec, owner, city, uid, page, user_cnt):
             return "end", None
         return "next", None
 
+    def _read_page(pg, item):
+        nonlocal owner, last
+        cd = (item or {}).get("cd")
+        listed = (item or {}).get("batch") or []
+        if not isinstance(cd, dict):
+            return "stop", None
+        ret = cd.get("ret")
+        if ret not in (0, None):
+            return "stop", None
+        _note_here_from(cd)
+        got_owner = _read_path(cd, "cityData.field2")
+        if isinstance(got_owner, int) and not isinstance(got_owner, bool) and got_owner:
+            owner = got_owner
+        cnt = cd.get("userCnt")
+        if not isinstance(cnt, int) or isinstance(cnt, bool):
+            cnt = _read_path(cd, "cityData.field5")
+        if isinstance(cnt, int) and not isinstance(cnt, bool) and cnt > 0:
+            last = max(last or 0, (cnt - 1) // 15)
+        hit = _listed_user(listed, uid)
+        if hit is not None:
+            return "hit", hit
+        if last is not None and pg >= last:
+            return "end", None
+        if last is None and (not listed or len(listed) < 15):
+            return "end", None
+        return "next", None
+
     def _scan(pages):
+        pages = list(pages)
         misses = 0
-        for pg in pages:
-            kind, hit = _look(pg)
-            if kind == "halt":
-                return "halt", hit, owner
-            if kind == "stop":
-                misses += 1
-                if misses >= 2:
-                    return "halt", "翻页没有回包", owner
-                _nap(0.4)
-                continue
-            misses = 0
-            if kind == "hit":
-                log.info("[打人] %s 在第 %d 页", (hit or {}).get("name") or uid, pg)
-                return pg, hit, owner
-            if kind == "end":
-                return None
-            _nap(0.4)
+        i = 0
+        while i < len(pages):
+            held = citydb.fight_hold()
+            if held:
+                return "halt", held, owner
+            stopped = _manual_stop()
+            if stopped:
+                return "halt", stopped, owner
+            # 人数已经知道时，不要把请求发过最后一页。
+            if last is not None:
+                pages = [pg for pg in pages if pg <= last]
+                if i >= len(pages):
+                    break
+            chunk = pages[i:i + PAGE_BURST]
+            if not chunk:
+                break
+            i += len(chunk)
+            got = _burst_city_pages(sock, rec, owner, city, chunk, timeout=WAIT_ATK)
+            for pg in chunk:
+                kind, hit = _read_page(pg, got.get(pg))
+                if kind == "stop":
+                    misses += 1
+                    if misses >= 2:
+                        return "halt", "翻页没有回包", owner
+                    continue
+                misses = 0
+                if kind == "hit":
+                    log.info("[打人] %s 在第 %d 页", (hit or {}).get("name") or uid, pg)
+                    return pg, hit, owner
+                if kind == "end":
+                    return None
         return None
 
     forward_end = last if last is not None else 1999
@@ -2033,7 +2232,7 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
     给定 pages 时只扫这一段。出手后的冷却由攻打号自己再扫同一段页，
     扫完还没到点就把剩余时间睡完。scan_sec 大于 0 时，两次扫页至少隔这么多秒。
     新出现的人按优先级接着打。prefer 勾了 VIP 或官员时，名单以外的这类人先打。
-    only_officer 为真时只打官员，本页没有就翻到下一页，直到这座城翻完。"""
+    only_officer 为真时只打官员。翻页一次先发 10 页，这一页没有就看后面的页，直到这座城翻完。"""
     from . import citydb
 
     conf = (config.get("国战", {}) or {})
@@ -2202,8 +2401,7 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                 return "break"
             return "continue"
 
-        def _pull(page, strict):
-            nonlocal owner, total, used_country
+        def _stopped_here():
             stopped = _manual_stop()
             if stopped:
                 out["停止原因"] = stopped
@@ -2212,16 +2410,28 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
             if held:
                 out["停止原因"] = held
                 return "stop", None
-            power, loc, _, panel = _panel(sock, rec, country)
+            _power, loc, _, _panel_data = _panel(sock, rec, country)
             if loc is not None and start_loc is not None and loc != start_loc:
                 citydb.note_attack_here(loc)
                 out["停止原因"] = _lost_city_reason(loc, city_id, start_loc)
                 log.info("[打人] %s", out["停止原因"])
                 return "stop", None
-            req_type = 3 if page == 0 else 7
-            since = _send(sock, rec, req_type, country=used_country, city=city_id,
-                          page=page)
-            cd = _wait(sock, rec, since, req_type)
+            return None
+
+        def _read_batch(page, strict, prepared=None):
+            """读一页。prepared 是一次发出的那批里已经对上的回包，不再单独等。"""
+            nonlocal owner, total, used_country
+            if prepared is None:
+                req_type = 3 if page == 0 else 7
+                since = _send(sock, rec, req_type, country=used_country, city=city_id,
+                              page=page)
+                cd = _wait(sock, rec, since, req_type)
+                batch = None
+            else:
+                req_type = 3 if page == 0 else 7
+                since = None
+                cd = prepared.get("cd")
+                batch = prepared.get("batch") or []
             if not isinstance(cd, dict):
                 if strict:
                     out["停止原因"] = f"翻到第 {page} 页时没有回包"
@@ -2240,7 +2450,7 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                 cnt = _read_path(cd, "cityData.field5")
             if isinstance(cnt, int) and not isinstance(cnt, bool):
                 total = cnt
-            if page == start_page and got_city not in (None, city_id):
+            if prepared is None and page == start_page and got_city not in (None, city_id):
                 if isinstance(owner, int) and owner and owner != used_country:
                     used_country = owner
                     since = _send(sock, rec, req_type, country=used_country,
@@ -2258,18 +2468,33 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                         cnt = _read_path(cd, "cityData.field5")
                     if isinstance(cnt, int) and not isinstance(cnt, bool):
                         total = cnt
+                    batch = None
                 if got_city not in (None, city_id):
                     out["停止原因"] = (f"面板回的城市ID={got_city}，"
                                       f"与请求的 {city_id} 不一致")
                     return "stop", None
+            elif prepared is not None and got_city not in (None, city_id):
+                out["停止原因"] = (f"面板回的城市ID={got_city}，"
+                                  f"与请求的 {city_id} 不一致")
+                return "stop", None
             if total == 0:
                 log.info("[打人] 第 %d 页：现场 0 人，没有可打的目标", page)
                 return "end", None
-            batch = _wait_city_users(sock, rec, since, city_id)
+            if batch is None:
+                batch = _wait_city_users(sock, rec, since, city_id)
             log.info("[打人] 第 %d 页：现场 %d 人%s",
                      page, len(batch),
                      f" / {total}" if total is not None else "")
             if not batch:
+                # 一次发出的页里，人数还没到头就没名单，多半是这页没对上，不当成城尾。
+                more = (prepared is not None and isinstance(total, int)
+                        and not isinstance(total, bool)
+                        and int(total) > (page + 1) * page_size)
+                if more:
+                    if strict:
+                        out["停止原因"] = f"翻到第 {page} 页时没有名单"
+                        return "stop", None
+                    return "soft", None
                 return "end", None
             if pass_block:
                 stuck = next((
@@ -2291,23 +2516,46 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                     return "stop", None
             return "ok", batch
 
+        def _pull(page, strict):
+            gate = _stopped_here()
+            if gate:
+                return gate
+            return _read_batch(page, strict)
+
+        def _pull_many(pages, strict):
+            gate = _stopped_here()
+            if gate:
+                return {p: gate for p in pages}
+            raw = _burst_city_pages(
+                sock, rec, used_country, city_id, pages)
+            result = {}
+            failed = False
+            for page in pages:
+                if failed:
+                    result[page] = ("stop", None)
+                    continue
+                kind, batch = _read_batch(page, strict, raw.get(page) or {})
+                result[page] = (kind, batch)
+                if kind != "ok":
+                    failed = True
+            return result
+
         def _refresh(strict):
             nonlocal scanned
             found = []
             known = set()
             page = start_page
             last = end_page
-            while page <= last and page < max_pages:
-                if out["停止原因"]:
-                    return False
-                kind, batch = _pull(page, strict)
+
+            def _absorb(pg, kind, batch):
+                nonlocal last
                 if kind == "stop":
-                    return False
+                    return "stop"
                 if kind == "soft":
-                    log.info("[打人] 冷却里第 %d 页没扫成，沿用上一份名单", page)
-                    return True
+                    log.info("[打人] 冷却里第 %d 页没扫成，沿用上一份名单", pg)
+                    return "soft"
                 if kind == "end":
-                    break
+                    return "end"
                 officers = 0
                 for p in batch:
                     uid = str(p.get("uid") or "").strip()
@@ -2316,28 +2564,64 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                     known.add(uid)
                     if officer_only and clear_officer(p):
                         officers += 1
-                    found.append((page, p))
+                    found.append((pg, p))
                 if total is not None and len(found) >= int(total):
                     if officer_only and officers == 0:
-                        log.info("[打人] 第 %d 页没有官员", page)
-                    break
+                        log.info("[打人] 第 %d 页没有官员", pg)
+                    return "end"
                 short = len(batch) < page_size
                 if officer_only:
                     if isinstance(total, int) and not isinstance(total, bool) and total > 0:
                         last = max(last, (int(total) - 1) // page_size)
-                    elif not short and page >= last:
-                        last = page + 1
-                    more = (not short) and page < last
+                    elif not short and pg >= last:
+                        last = pg + 1
+                    more = (not short) and pg < last
                     if officers == 0:
                         if more:
-                            log.info("[打人] 第 %d 页没有官员，翻到下一页", page)
+                            log.info("[打人] 第 %d 页没有官员，翻到下一页", pg)
                         else:
-                            log.info("[打人] 第 %d 页没有官员", page)
+                            log.info("[打人] 第 %d 页没有官员", pg)
                 if short:
                     log.info("[打人] 第 %d 页只有 %d 人，不满 15 人，后面不再翻",
-                             page, len(batch))
+                             pg, len(batch))
+                    return "end"
+                return "next"
+
+            while page <= last and page < max_pages:
+                if out["停止原因"]:
+                    return False
+                # 起始页单独发，用来确认归属国。后面专门打官员时一次发 10 页。
+                if officer_only and page != start_page:
+                    span = []
+                    nxt = page
+                    while len(span) < PAGE_BURST and nxt <= last and nxt < max_pages:
+                        span.append(nxt)
+                        nxt += 1
+                    if not span:
+                        break
+                    pulled = _pull_many(span, strict)
+                    action = "next"
+                    for pg in span:
+                        action = _absorb(pg, *pulled[pg])
+                        if action != "next":
+                            break
+                    if action == "stop":
+                        return False
+                    if action == "soft":
+                        return True
+                    if action == "end":
+                        break
+                    page = span[-1] + 1
+                    continue
+                kind, batch = _pull(page, strict)
+                action = _absorb(page, kind, batch)
+                if action == "stop":
+                    return False
+                if action == "soft":
+                    return True
+                if action == "end":
                     break
-                if page < last:
+                if page < last and not officer_only:
                     _nap(0.5)
                 page += 1
             scanned = found
@@ -2384,8 +2668,8 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                 last_scan = time.time()
                 looked = False
                 if officer_only:
-                    log.info("[打人] 专门打官员，从第 %d 页起，这一页没有就翻下一页",
-                             start_page)
+                    log.info("[打人] 专门打官员，从第 %d 页起，一次发 %d 页，没有就翻下一页",
+                             start_page, PAGE_BURST)
                 picked = [name for name, on in (("VIP", prefer.get("vip")),
                                                 ("官员", prefer.get("officer"))) if on]
                 if picked:
