@@ -662,12 +662,20 @@ class Recorder:
                             hist = self.recent.setdefault(nm, [])
                             hist.append((self._latest_seq, data))
                             # 城市玩家列表（RseCountryUserLst）一条城可能推很多人，
-                            # 每人一条时 8 条会把前面的冲掉。演习场名单也是连着推很多条，
+                            # 每人一条时 8 条会把前面的冲掉。专门打官员一次发 10 页，
+                            # 面板回包和名单都要留到对上页码。演习场名单也是连着推很多条，
                             # 占着场地时后面还有状态包，8 条会把名单冲掉。其它消息仍只留近 8 条。
-                            cap = 256 if nm in (
-                                "RseCountryUserLst", "RseGet", "RseWarGameOpt",
+                            if nm == "RseCountryUserLst":
+                                cap = 512
+                            elif nm == "RseCountryOpt":
+                                cap = 64
+                            elif nm in (
+                                "RseGet", "RseWarGameOpt",
                                 "RseArenaRankInfo", "RseWorldArenaRankInfo",
-                                "RseArenaInfo", "RseWorldArenaInfo") else 8
+                                "RseArenaInfo", "RseWorldArenaInfo"):
+                                cap = 256
+                            else:
+                                cap = 8
                             if len(hist) > cap:
                                 del hist[:-cap]
                             _note_self_defeat(data)
