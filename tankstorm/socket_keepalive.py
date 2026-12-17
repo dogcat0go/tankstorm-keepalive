@@ -1743,10 +1743,16 @@ def _cards_used_up(reason: str) -> bool:
 
 
 def _person_blocking(reason: str) -> bool:
-    """停下来是因为路上有打不过的人。目标城里清不完不算，那不是通路的问题。"""
+    """停下来是因为路上有打不过的人，或沿途城不能占领也不能借道。
+
+    目标城里清不完不算，那不是通路的问题。
+    城市之间根本没有路，也不在这里等。
+    """
     text = str(reason or "")
     if "这座城清不完" in text:
         return False
+    if "不能占领，也不能借道" in text or "不能占领，暂停移动" in text:
+        return True
     if "挡路" in text or "打不过的人" in text:
         return True
     if "都打不过" in text and "路径" in text:
@@ -2012,7 +2018,7 @@ def _fight_modo(rec, sock, config, beater, job) -> None:
         if why and _person_blocking(why) and (
                 citydb.attack_hold_minutes() > 0 or citydb.attack_hold_always()):
             citydb.park_attack_order(job["id"], show or why, beats=beats)
-            log.info("订单 %s 有人挡路，挂机期间继续看路径", job["id"])
+            log.info("订单 %s 通路被挡住，挂机期间继续看路径", job["id"])
             return
         if why and _person_blocking(why):
             citydb.finish_attack_order(job["id"], "failed", show or why, beats=beats)
@@ -2265,7 +2271,7 @@ def _fight_locked(rec, sock, config, beater, job, from_chain=False) -> dict:
             if action == "park" and (
                     citydb.attack_hold_minutes() > 0 or citydb.attack_hold_always()):
                 citydb.park_attack_order(job["id"], why, beats=beats)
-                log.info("订单 %s 有人挡路，挂机期间继续看路径", job["id"])
+                log.info("订单 %s 通路被挡住，挂机期间继续看路径", job["id"])
                 return {"id": job["id"], "status": status, "why": why,
                         "here": _here_of(out), "done": False, "failed": True,
                         "stop": True, "parked": True}
