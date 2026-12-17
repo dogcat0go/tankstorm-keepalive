@@ -17,6 +17,7 @@ const teamId = ref(0);
 const supplyDraft = ref({});
 const supplyBusy = ref(0);
 const actOn = ref(false);
+const actAt = ref(null);
 const asked = ref(0);
 const cityId = ref(0);
 const called = ref([]);
@@ -358,7 +359,7 @@ function onMapUp(e) {
   window.removeEventListener("pointercancel", onMapUp);
   if (!tap) return;
   const found = aimed || (hasUp && cityUnder(x, y)) || cityUnder(start.x, start.y);
-  if (found) pick(found);
+  if (found) pick(found, e);
 }
 
 const team = computed(() => view.value.teams.find((t) => t.id === teamId.value) || null);
@@ -369,6 +370,9 @@ const byId = computed(() => {
   return map;
 });
 const city = computed(() => (view.value.cities || []).find((c) => c.id === cityId.value) || null);
+const actStyle = computed(() => actAt.value
+  ? { left: actAt.value.x + "px", top: actAt.value.y + "px" }
+  : null);
 const organizer = computed(() => byId.value[Number(organizerId.value)] || null);
 
 watch(organizer, (who) => {
@@ -758,9 +762,25 @@ function turnLook(step) {
   sendOpen(next);
 }
 
-function pick(c) {
+function placeAct(ev) {
+  const map = mapSvg.value && mapSvg.value.parentElement;
+  if (!map || !ev || typeof ev.clientX !== "number") {
+    actAt.value = null;
+    return;
+  }
+  const box = map.getBoundingClientRect();
+  const halfW = 160;
+  const halfH = 52;
+  actAt.value = {
+    x: Math.min(box.width - 8 - halfW, Math.max(8 + halfW, ev.clientX - box.left)),
+    y: Math.min(box.height - 8 - halfH, Math.max(8 + halfH, ev.clientY - box.top)),
+  };
+}
+
+function pick(c, ev) {
   cityId.value = c.id;
   actOn.value = true;
+  placeAct(ev);
   err.value = "";
   shieldClick = true;
   setTimeout(() => { shieldClick = false; }, 0);
@@ -772,9 +792,9 @@ function keepOpen(e) {
   e.stopPropagation();
 }
 
-function pickCity(c) {
+function pickCity(c, ev) {
   if (dragMoved || !c) return;
-  pick(c);
+  pick(c, ev);
 }
 
 function useTool(op) {
@@ -851,7 +871,7 @@ onUnmounted(() => {
       @pointerdown="onMapDown">
       <svg v-if="view.cities.length" ref="mapSvg" role="img" aria-label="城市地图">
         <line v-for="e in edges" :key="e.id" :x1="e.x1" :y1="e.y1" :x2="e.x2" :y2="e.y2" />
-        <g v-for="c in view.cities" :key="c.id" :data-city="c.id" @click="pickCity(c)">
+        <g v-for="c in view.cities" :key="c.id" :data-city="c.id" @click="pickCity(c, $event)">
           <circle
             v-if="seated[c.id]"
             class="desk-ring desk-ring-seat"
@@ -880,6 +900,7 @@ onUnmounted(() => {
       <div
         v-if="actOn && city && !lookOn"
         class="desk-act"
+        :style="actStyle"
         role="dialog"
         :aria-label="city.name + ' 的操作'"
         @pointerdown.stop
