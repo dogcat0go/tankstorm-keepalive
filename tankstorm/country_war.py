@@ -2232,7 +2232,7 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
     给定 pages 时只扫这一段。出手后的冷却由攻打号自己再扫同一段页，
     扫完还没到点就把剩余时间睡完。scan_sec 大于 0 时，两次扫页至少隔这么多秒。
     新出现的人按优先级接着打。prefer 勾了 VIP 或官员时，名单以外的这类人先打。
-    only_officer 为真时只打官员。翻页一次先发 10 页，这一页没有就看后面的页，直到这座城翻完。"""
+    only_officer 为真时只打官员。一次发 10 页，记下其中的官员并打完，再看后面 10 页。"""
     from . import citydb
 
     conf = (config.get("国战", {}) or {})
@@ -2302,7 +2302,7 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
             start_page, end_page = 0, max_pages - 1
         scanned = []
 
-        def _strike(page, p):
+        def _strike(page, p, rescan=True):
             nonlocal last_act, cd_until, cd_sec
             stopped = _manual_stop()
             if stopped:
@@ -2337,7 +2337,7 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                 beat=beat, card_used=out["用卡"], until_down=True,
                 disp_name=p.get("name") or "", last_act=last_act,
                 page=page, cd_until=cd_until, cd_sec=cd_sec,
-                on_wait=_during_wait if limited else None,
+                on_wait=_during_wait if (limited and rescan) else None,
                 seek=officer_only)
             if one.get("last_act"):
                 last_act = one["last_act"]
@@ -2540,61 +2540,64 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                     failed = True
             return result
 
+        def _absorb(pg, kind, batch, found, known, last_box):
+            last = last_box[0]
+            if kind == "stop":
+                return "stop"
+            if kind == "soft":
+                log.info("[打人] 冷却里第 %d 页没扫成，沿用上一份名单", pg)
+                return "soft"
+            if kind == "end":
+                return "end"
+            officers = 0
+            for p in batch:
+                uid = str(p.get("uid") or "").strip()
+                if not uid or uid == me or uid in known:
+                    continue
+                known.add(uid)
+                if officer_only and clear_officer(p):
+                    officers += 1
+                found.append((pg, p))
+            if total is not None and len(found) >= int(total):
+                if officer_only and officers == 0:
+                    log.info("[打人] 第 %d 页没有官员", pg)
+                last_box[0] = last
+                return "end"
+            short = len(batch) < page_size
+            if officer_only:
+                if isinstance(total, int) and not isinstance(total, bool) and total > 0:
+                    last = max(last, (int(total) - 1) // page_size)
+                elif not short and pg >= last:
+                    last = pg + 1
+                more = (not short) and pg < last
+                if officers == 0:
+                    if more:
+                        log.info("[打人] 第 %d 页没有官员，翻到下一页", pg)
+                    else:
+                        log.info("[打人] 第 %d 页没有官员", pg)
+            if short:
+                log.info("[打人] 第 %d 页只有 %d 人，不满 15 人，后面不再翻",
+                         pg, len(batch))
+                last_box[0] = last
+                return "end"
+            last_box[0] = last
+            return "next"
+
         def _refresh(strict):
             nonlocal scanned
             found = []
             known = set()
             page = start_page
-            last = end_page
+            last_box = [end_page]
 
-            def _absorb(pg, kind, batch):
-                nonlocal last
-                if kind == "stop":
-                    return "stop"
-                if kind == "soft":
-                    log.info("[打人] 冷却里第 %d 页没扫成，沿用上一份名单", pg)
-                    return "soft"
-                if kind == "end":
-                    return "end"
-                officers = 0
-                for p in batch:
-                    uid = str(p.get("uid") or "").strip()
-                    if not uid or uid == me or uid in known:
-                        continue
-                    known.add(uid)
-                    if officer_only and clear_officer(p):
-                        officers += 1
-                    found.append((pg, p))
-                if total is not None and len(found) >= int(total):
-                    if officer_only and officers == 0:
-                        log.info("[打人] 第 %d 页没有官员", pg)
-                    return "end"
-                short = len(batch) < page_size
-                if officer_only:
-                    if isinstance(total, int) and not isinstance(total, bool) and total > 0:
-                        last = max(last, (int(total) - 1) // page_size)
-                    elif not short and pg >= last:
-                        last = pg + 1
-                    more = (not short) and pg < last
-                    if officers == 0:
-                        if more:
-                            log.info("[打人] 第 %d 页没有官员，翻到下一页", pg)
-                        else:
-                            log.info("[打人] 第 %d 页没有官员", pg)
-                if short:
-                    log.info("[打人] 第 %d 页只有 %d 人，不满 15 人，后面不再翻",
-                             pg, len(batch))
-                    return "end"
-                return "next"
-
-            while page <= last and page < max_pages:
+            while page <= last_box[0] and page < max_pages:
                 if out["停止原因"]:
                     return False
                 # 起始页单独发，用来确认归属国。后面专门打官员时一次发 10 页。
                 if officer_only and page != start_page:
                     span = []
                     nxt = page
-                    while len(span) < PAGE_BURST and nxt <= last and nxt < max_pages:
+                    while len(span) < PAGE_BURST and nxt <= last_box[0] and nxt < max_pages:
                         span.append(nxt)
                         nxt += 1
                     if not span:
@@ -2602,7 +2605,7 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                     pulled = _pull_many(span, strict)
                     action = "next"
                     for pg in span:
-                        action = _absorb(pg, *pulled[pg])
+                        action = _absorb(pg, *pulled[pg], found, known, last_box)
                         if action != "next":
                             break
                     if action == "stop":
@@ -2614,14 +2617,14 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                     page = span[-1] + 1
                     continue
                 kind, batch = _pull(page, strict)
-                action = _absorb(page, kind, batch)
+                action = _absorb(page, kind, batch, found, known, last_box)
                 if action == "stop":
                     return False
                 if action == "soft":
                     return True
                 if action == "end":
                     break
-                if page < last and not officer_only:
+                if page < last_box[0] and not officer_only:
                     _nap(0.5)
                 page += 1
             scanned = found
@@ -2661,15 +2664,117 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
             priority = dict(priority)
         for uid in threat_uids:
             priority[uid] = -1
-        if limited:
+        if limited and officer_only:
+            log.info("[打人] 专门打官员，一次发 %d 页，记下官员打完再看后面", PAGE_BURST)
+            found = []
+            known = set()
+            last_box = [end_page]
+            at = start_page
+            city_done = False
+            batch_officers = 0
+            held_stop = ""
+
+            def _span_officers(a, b):
+                n = 0
+                for pg, p in found:
+                    if pg < a or pg > b or not clear_officer(p):
+                        continue
+                    uid = str(p.get("uid") or "").strip()
+                    if uid and uid != me:
+                        n += 1
+                return n
+
+            def _collect_span():
+                nonlocal at, city_done, held_stop
+                if at > last_box[0] or at >= max_pages:
+                    city_done = True
+                    return "end", 0
+                span_from = at
+                if at == start_page:
+                    kind, batch = _pull(at, True)
+                    action = _absorb(at, kind, batch, found, known, last_box)
+                    at += 1
+                    if action == "stop":
+                        return "stop", _span_officers(span_from, at - 1)
+                    if action == "soft":
+                        return "soft", _span_officers(span_from, at - 1)
+                    if action == "end":
+                        city_done = True
+                        n = _span_officers(span_from, at - 1)
+                        log.info("[打人] 第 %d 页记下 %d 个官员", span_from, n)
+                        return "end", n
+                room = PAGE_BURST - (at - span_from)
+                limit = last_box[0]
+                if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
+                    limit = max(limit, at + max(room, 0) - 1)
+                span = []
+                nxt = at
+                while room > 0 and len(span) < room and nxt <= limit and nxt < max_pages:
+                    span.append(nxt)
+                    nxt += 1
+                if span:
+                    pulled = _pull_many(span, True)
+                    for pg in span:
+                        action = _absorb(pg, *pulled[pg], found, known, last_box)
+                        at = pg + 1
+                        if action == "next":
+                            continue
+                        n = _span_officers(span_from, at - 1)
+                        if span_from == at - 1:
+                            log.info("[打人] 第 %d 页记下 %d 个官员", span_from, n)
+                        else:
+                            log.info("[打人] 第 %d–%d 页记下 %d 个官员", span_from, at - 1, n)
+                        if action == "end":
+                            city_done = True
+                            return "end", n
+                        if action == "stop" and out["停止原因"] and n:
+                            held_stop = out["停止原因"]
+                            out["停止原因"] = ""
+                            city_done = True
+                            return "end", n
+                        return action, n
+                n = _span_officers(span_from, at - 1)
+                if span_from == at - 1:
+                    log.info("[打人] 第 %d 页记下 %d 个官员", span_from, n)
+                else:
+                    log.info("[打人] 第 %d–%d 页记下 %d 个官员", span_from, at - 1, n)
+                if at > last_box[0] or at >= max_pages:
+                    city_done = True
+                    return "end", n
+                return "ok", n
+
+            while not out["停止原因"]:
+                for _page, p in found:
+                    if _threat(p):
+                        mark = str((p or {}).get("uid") or "").strip()
+                        if mark:
+                            priority[mark] = -1
+                nxt = next_clear_target(found, priority, seen, me, prefer)
+                if nxt is None:
+                    if city_done:
+                        break
+                    if batch_officers:
+                        log.info("[打人] 这 %d 个官员打完，继续看后面 %d 页",
+                                 batch_officers, PAGE_BURST)
+                    status, batch_officers = _collect_span()
+                    if status in ("stop", "soft"):
+                        break
+                    continue
+                who = str((nxt[1] or {}).get("uid") or "").strip()
+                if clear_officer(nxt[1]) and who not in (priority or {}):
+                    log.info("[打人] %s 是官员，专门打",
+                             (nxt[1] or {}).get("name") or who)
+                if _strike(nxt[0], nxt[1], rescan=False) == "break":
+                    break
+            scanned = found
+            if held_stop and not out["停止原因"]:
+                out["停止原因"] = held_stop
+        elif limited:
             if scan_gap > 0:
                 log.info("[打人] 扫页冷却 %d 秒", scan_gap)
             if _refresh(True) and not out["停止原因"]:
                 last_scan = time.time()
                 looked = False
-                if officer_only:
-                    log.info("[打人] 专门打官员，从第 %d 页起，一次发 %d 页，没有就翻下一页",
-                             start_page, PAGE_BURST)
                 picked = [name for name, on in (("VIP", prefer.get("vip")),
                                                 ("官员", prefer.get("officer"))) if on]
                 if picked:
@@ -2692,10 +2797,7 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                     looked = False
                     tag = clear_type_tag(nxt[1], prefer)
                     who = str((nxt[1] or {}).get("uid") or "").strip()
-                    if officer_only and clear_officer(nxt[1]) and who not in (priority or {}):
-                        log.info("[打人] %s 是官员，专门打",
-                                 (nxt[1] or {}).get("name") or who)
-                    elif tag and who not in (priority or {}):
+                    if tag and who not in (priority or {}):
                         log.info("[打人] %s 是%s，按勾选先打",
                                  (nxt[1] or {}).get("name") or who, tag)
                     if _strike(nxt[0], nxt[1]) == "break":
