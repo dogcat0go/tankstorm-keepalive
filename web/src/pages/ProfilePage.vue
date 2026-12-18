@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import BattleReport from "../components/BattleReport.vue";
 
 const props = defineProps({
@@ -38,12 +38,28 @@ const regionNote = ref("");
 const regionBusy = ref(false);
 const regionReady = ref(false);
 
+const PAGE = 10;
+const histPage = ref(1);
+const failPage = ref(1);
 const failQuery = computed(() => failName.value.trim().toLowerCase());
 const failShown = computed(() => {
   const q = failQuery.value;
   if (!q) return failItems.value;
   return failItems.value.filter((it) => String(it.name || "").toLowerCase().includes(q));
 });
+const histPages = computed(() => Math.max(1, Math.ceil(histPairs.value.length / PAGE)));
+const histPageNo = computed(() => Math.min(histPage.value, histPages.value));
+const histSlice = computed(() => {
+  const start = (histPageNo.value - 1) * PAGE;
+  return histPairs.value.slice(start, start + PAGE);
+});
+const failPages = computed(() => Math.max(1, Math.ceil(failShown.value.length / PAGE)));
+const failPageNo = computed(() => Math.min(failPage.value, failPages.value));
+const failSlice = computed(() => {
+  const start = (failPageNo.value - 1) * PAGE;
+  return failShown.value.slice(start, start + PAGE);
+});
+watch(failQuery, () => { failPage.value = 1; });
 
 async function loadFail() {
   const data = await props.loadFailLibrary();
@@ -157,6 +173,7 @@ async function openHistory() {
     const data = await props.loadWargameHistory();
     histPairs.value = data.pairs || [];
     histNote.value = data.note || "";
+    histPage.value = 1;
     histReady.value = true;
   } catch (e) {
     histReady.value = true;
@@ -193,13 +210,18 @@ async function submitPwd() {
       <p v-else-if="histNote" class="muted">{{ histNote }}</p>
       <template v-else-if="histPairs.length">
         <p class="muted">同一对保留最近 10 场简易战报。最近一场留下将领和参谋，点深度解析看。时间是北京时间。</p>
-        <template v-for="pair in histPairs" :key="pair.uid">
+        <template v-for="pair in histSlice" :key="pair.uid">
           <p class="wg-saved">{{ pair.name || pair.uid }}</p>
           <template v-for="fight in pair.fights" :key="pair.uid + '-' + fight.id + '-' + fight.at">
             <p v-if="fight.at" class="muted">{{ fight.at }}</p>
             <BattleReport :battle="fight.battle" />
           </template>
         </template>
+        <p v-if="histPages > 1" class="muted pager">
+          <button type="button" class="ghost" :disabled="histPageNo <= 1" @click="histPage = histPageNo - 1">上一页</button>
+          第 {{ histPageNo }} / {{ histPages }} 页，共 {{ histPairs.length }} 对
+          <button type="button" class="ghost" :disabled="histPageNo >= histPages" @click="histPage = histPageNo + 1">下一页</button>
+        </p>
       </template>
       <p v-else class="muted">还没有军事演习记录。</p>
     </template>
@@ -225,13 +247,18 @@ async function submitPwd() {
             <button v-if="failQuery" type="button" class="ghost" @click="failName = ''">清除</button>
           </form>
           <p v-if="failItems.length && !failShown.length" class="muted">没有这个名称。</p>
-          <div v-for="it in failShown" :key="it.uid" class="fail-rec">
+          <div v-for="it in failSlice" :key="it.uid" class="fail-rec">
             <p class="wg-saved">{{ it.name || it.uid }}</p>
             <p>
               <span v-if="it.name || it.at" class="muted"><template v-if="it.name">{{ it.uid }}</template><template v-if="it.name && it.at"> · </template>{{ it.at }}</span>
               <button type="button" class="ghost" :disabled="failBusy" @click="resetOne(it).catch((e) => showErr(e.message, 'fail'))">重置</button>
             </p>
           </div>
+          <p v-if="failPages > 1" class="muted pager">
+            <button type="button" class="ghost" :disabled="failPageNo <= 1" @click="failPage = failPageNo - 1">上一页</button>
+            第 {{ failPageNo }} / {{ failPages }} 页，共 {{ failShown.length }} 人
+            <button type="button" class="ghost" :disabled="failPageNo >= failPages" @click="failPage = failPageNo + 1">下一页</button>
+          </p>
           <p>
             <button type="button" class="ghost" :disabled="failBusy" @click="resetFail().catch((e) => showErr(e.message, 'fail'))">清空全部</button>
             <span v-if="failNote" class="muted">{{ failNote }}</span>

@@ -3449,7 +3449,7 @@ def set_clear_plan(user_id: int, mode, page_from, page_to, priority,
     """清城高级配置。前 5 页，或一个页码范围。优先 UID 最多 50 个。
 
     wait_min 是空城后再打的分钟。0 表示空了就结束。
-    scan_sec 是两次扫页至少隔开的秒数。0 表示每次出手冷却都扫。
+    scan_sec 不再使用，保存时记成 0。清城一次扫 10 页，扫完再分析。
     后退是清城自己的走法，不改自动锁敌。
     prio_vip、prio_officer 勾上后，留空 UID 的清城先打这类人。
     officer_only 勾上后，只打官员。这一页没有就翻下一页，直到这座城翻完。
@@ -3497,15 +3497,7 @@ def set_clear_plan(user_id: int, mode, page_from, page_to, priority,
             return "空城周期要是分钟数"
     if wait < 0 or wait > 1440:
         return "空城周期要是 0 到 1440 分钟"
-    if scan_sec is None or str(scan_sec).strip() == "":
-        scan = 0
-    else:
-        try:
-            scan = int(str(scan_sec).strip())
-        except (TypeError, ValueError, AttributeError):
-            return "扫页冷却要是秒数"
-    if scan < 0 or scan > 300:
-        return "扫页冷却要是 0 到 300 秒"
+    scan = 0
     line, why = _parse_away_morale(away_morale)
     if why:
         return why
@@ -3775,7 +3767,7 @@ def release_due_waits() -> int:
 def clear_fight_plan(user_id: int = 0) -> dict:
     """留给空 UID 的清城。pages 是从 0 开始的页，含首尾。priority 是 UID 到优先级。
 
-    中级仍按前 5 页清城，不带优先名单，也不拉长扫页间隔。
+    中级仍按前 5 页清城，不带优先名单。扫页一次 10 页，不再按秒冷却。
     """
     if not user_id:
         user_id = attack_context_user()
@@ -3789,7 +3781,7 @@ def clear_fight_plan(user_id: int = 0) -> dict:
         pages = (0, 4)
     priority = {row["uid"]: int(row["rank"]) for row in saved["priority"]}
     return {"pages": pages, "priority": priority,
-            "scan_sec": int(saved.get("scan_sec") or 0),
+            "scan_sec": 0,
             "prefer": {
                 "vip": bool(saved.get("prio_vip")),
                 "officer": bool(saved.get("prio_officer")),
