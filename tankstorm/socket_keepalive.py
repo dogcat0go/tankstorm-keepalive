@@ -1356,8 +1356,8 @@ def _scan_one_city(rec, sock, config, city_id, beat, country_id=0, start_page=0,
                    end_page=None, apply_watch=True):
     """拉一座城的一段页：玩家入库，并记下当前归属国。
 
-    apply_watch 为假时只入库，不改订阅在不在。一座城有多段页码时，
-    各段拉完再按见到的人合在一起更新一次。
+    一次发出 10 页，这一批到齐再写入。apply_watch 为假时只入库，不改订阅在不在。
+    一座城有多段页码时，各段拉完再按见到的人合在一起更新一次。
     """
     from . import citydb, country_war
 
@@ -1370,7 +1370,8 @@ def _scan_one_city(rec, sock, config, city_id, beat, country_id=0, start_page=0,
 
     out = country_war.list_city_players(
         rec, sock, config, city_id, country=country_id, beat=beat,
-        on_page=on_page, start_page=start_page, end_page=end_page)
+        on_page=on_page, start_page=start_page, end_page=end_page,
+        burst=country_war.PAGE_BURST)
     players = out.get("玩家") or []
     last = out.get("last_page")
     total = out.get("userCnt")
