@@ -28,6 +28,7 @@ const tierNote = ref({});
 const openPwd = ref(0);
 const openFight = ref(0);
 const fightView = ref({});
+const fightPage = ref({});
 const fightErr = ref({});
 const fightBusy = ref(0);
 const pwdDraft = ref({});
@@ -659,6 +660,18 @@ function toggleMember(id) {
   });
 }
 
+function fightSlice(id) {
+  const pairs = ((fightView.value[id] || {}).pairs) || [];
+  const pages = Math.max(1, Math.ceil(pairs.length / 10));
+  const page = Math.min(Math.max(1, fightPage.value[id] || 1), pages);
+  const start = (page - 1) * 10;
+  return { rows: pairs.slice(start, start + 10), page, pages, total: pairs.length };
+}
+
+function setFightPage(id, page) {
+  fightPage.value = { ...fightPage.value, [id]: page };
+}
+
 async function toggleFight(m) {
   if (openFight.value === m.id) {
     openFight.value = 0;
@@ -1141,13 +1154,18 @@ onUnmounted(() => {
                   <template v-else-if="fightView[m.id]">
                     <p class="muted">{{ fightView[m.id].username }} 的军事演习。同一对保留最近 10 场简易战报。最近一场留下将领和参谋，点深度解析看。时间是北京时间。</p>
                     <p v-if="fightView[m.id].note" class="muted">{{ fightView[m.id].note }}</p>
-                    <template v-for="pair in fightView[m.id].pairs" :key="pair.uid">
+                    <template v-for="pair in fightSlice(m.id).rows" :key="pair.uid">
                       <p class="wg-saved">{{ pair.name || pair.uid }}</p>
                       <template v-for="fight in pair.fights" :key="pair.uid + '-' + fight.id + '-' + fight.at">
                         <p class="muted">{{ fight.at }}</p>
                         <BattleReport :battle="fight.battle" />
                       </template>
                     </template>
+                    <p v-if="fightSlice(m.id).pages > 1" class="muted pager">
+                      <button type="button" class="ghost" :disabled="fightSlice(m.id).page <= 1" @click="setFightPage(m.id, fightSlice(m.id).page - 1)">上一页</button>
+                      第 {{ fightSlice(m.id).page }} / {{ fightSlice(m.id).pages }} 页，共 {{ fightSlice(m.id).total }} 对
+                      <button type="button" class="ghost" :disabled="fightSlice(m.id).page >= fightSlice(m.id).pages" @click="setFightPage(m.id, fightSlice(m.id).page + 1)">下一页</button>
+                    </p>
                   </template>
                   </div>
                 </td>
@@ -1172,7 +1190,7 @@ onUnmounted(() => {
                   <p>城外补士气：{{ m.away_morale ? "士气低于 " + m.away_morale : "不补" }}</p>
                   <p>行动力恢复卡：士气高于 {{ m.ap_card_line ?? 500 }} 优先用</p>
                   <p>打完后退：{{ retreatText(m.retreat_mode, m.retreat_hops, m.retreat_city, m.retreat_fail) }}</p>
-                  <p>清城扫页：{{ clearPages(m) }} · 空城再打 {{ m.clear_wait ? m.clear_wait + " 分钟" : "结束" }} · 扫页冷却 {{ m.clear_scan ? m.clear_scan + " 秒" : "每次出手" }}</p>
+                  <p>清城扫页：{{ clearPages(m) }} · 一次 10 页 · 空城再打 {{ m.clear_wait ? m.clear_wait + " 分钟" : "结束" }}</p>
                   <p>清城后退：{{ retreatText(m.clear_retreat_mode, m.clear_retreat_hops, m.clear_retreat_city, m.clear_retreat_fail) }}</p>
                   <p>优先类型：{{ prioTypeText(m) }}</p>
                   <p>专门打官员：{{ m.clear_officer_only ? "开" : "关" }}</p>

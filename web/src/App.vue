@@ -72,7 +72,6 @@ const clearMode = ref("head");
 const clearFrom = ref("1");
 const clearTo = ref("5");
 const clearWait = ref("0");
-const clearScan = ref("0");
 const clearRetreatMode = ref("off");
 const clearRetreatHops = ref("3");
 const clearRetreatCity = ref("0");
@@ -1286,7 +1285,6 @@ function takeUser(user) {
   clearFrom.value = String(user.clear_from || 1);
   clearTo.value = String(user.clear_to || 5);
   clearWait.value = String(user.clear_wait ?? 0);
-  clearScan.value = String(user.clear_scan ?? 0);
   const clearPicked = user.clear_retreat_mode;
   clearRetreatMode.value = clearPicked === "hops" || clearPicked === "city" || clearPicked === "off" ? clearPicked : "off";
   clearRetreatHops.value = String(user.clear_retreat_hops ?? 3);
@@ -1331,7 +1329,7 @@ function pinRetreatCity() {
   }
 }
 
-function addPriority() {
+async function addPriority() {
   showErr("");
   const uid = prioUid.value.trim();
   if (!/^\d{1,32}$/.test(uid)) throw new Error("优先 UID 要是数字");
@@ -1351,7 +1349,6 @@ async function saveClearPlan() {
     page_from: clearFrom.value,
     page_to: clearTo.value,
     wait_min: clearWait.value,
-    scan_sec: clearScan.value,
     retreat_mode: clearRetreatMode.value,
     retreat_hops: clearRetreatHops.value,
     retreat_city: clearRetreatCity.value,
@@ -2107,7 +2104,6 @@ onUnmounted(() => {
         v-model:clear-from="clearFrom"
         v-model:clear-to="clearTo"
         v-model:clear-wait="clearWait"
-        v-model:clear-scan="clearScan"
         v-model:clear-retreat-mode="clearRetreatMode"
         v-model:clear-retreat-hops="clearRetreatHops"
         v-model:clear-retreat-city="clearRetreatCity"
