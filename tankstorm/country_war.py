@@ -60,7 +60,7 @@ MORALE_PER_AP = 25   # type:9，1 点行动力补 25 士气
 SUPPLY_AP = 70       # 行动力大于这个数，才用行动力把士气补满
 WAIT_ATK = 3.0       # 扫荡/攻击回包超时，超时打下一次
 WAIT_BTL = 2.0       # 战报超时，超时打下一次
-PAGE_BURST = 10      # 清城一次先发出的页数，扫完再一起分析
+PAGE_BURST = 10      # 一次先发出的页数。清城扫完再分析，扫描号扫完再入库
 
 # countryData 里这几个字段的含义由抓包的数量关系确定
 F_POWER = "countryData.field13"     # 行动力
@@ -1178,13 +1178,13 @@ def _wait_city_users(sock, rec, since, city_id, timeout=6.0):
 
 def list_city_players(rec, sock, config: dict, city_id: int,
                       country: int = 0, beat=None, on_page=None,
-                      start_page: int = 0, end_page=None) -> dict:
+                      start_page: int = 0, end_page=None, burst=1) -> dict:
     """只读：打开指定城市面板，收集城里所有玩家。
 
     走 RceCountryOpt type:3（开面板，不花行动力）。玩家在
     RseCountryUserLst；人多时用 pageInx 翻页。on_page(batch, page) 每页回调。
     start_page、end_page 都从 0 起算，结束页包含在内。不传 end_page 就翻到城尾。
-    返回另带 last_page。
+    返回另带 last_page。burst 大于 1 时一次发出这么多页，这一批到齐再回调一次。
     """
     conf = (config.get("国战", {}) or {})
     city_id = int(city_id)
@@ -1209,6 +1209,10 @@ def list_city_players(rec, sock, config: dict, city_id: int,
 
     restore_beat = _daily.bind_beat(beat)
     try:
+        if int(burst or 1) > 1:
+            return _list_city_players_burst(
+                rec, sock, city_id, country, out, on_page,
+                start_page, end_page, int(burst))
         return _list_city_players(rec, sock, city_id, country, out, on_page,
                                  start_page, end_page)
     finally:
@@ -1332,6 +1336,175 @@ def _list_city_players(rec, sock, city_id, country, out, on_page=None,
     return out
 
 
+def _list_city_players_burst(rec, sock, city_id, country, out, on_page,
+                            start_page, end_page, burst):
+    """扫描号用。一次发出 burst 页，这一批到齐再回调 on_page 一次。
+
+    起始页先单独发，用来确认归属国。确认之后补满这一批，再往后按 burst 页发。
+    停手条件和逐页翻的那条一样。清城不走这里。
+    """
+    power, loc, _, panel = _panel(sock, rec, country)
+    if panel is None:
+        out["原因"] = "读不到国战面板，停手"
+        return out
+    span = f"，到第 {end_page} 页止" if end_page is not None else ""
+    log.info("[城市玩家] 自己国家=%s 当前城市=%s 行动力=%s；查询城市 %s，从第 %d 页开始%s，一次 %d 页",
+             country, loc, power, city_id, start_page, span, burst)
+
+    players, seen = [], set()
+    owner = None
+    total = None
+    used_country = country
+    page_size, max_pages = 15, 2000
+    last_ok = start_page - 1
+    pending = []
+
+    def _flush():
+        nonlocal pending
+        if on_page and pending:
+            on_page(pending, None)
+        pending = []
+
+    def _note_total(cd):
+        nonlocal owner, total, max_pages
+        got_owner = _read_path(cd, "cityData.field2")
+        if isinstance(got_owner, int) and not isinstance(got_owner, bool) and got_owner:
+            owner = got_owner
+        cnt = cd.get("userCnt")
+        if not isinstance(cnt, int) or isinstance(cnt, bool):
+            cnt = _read_path(cd, "cityData.field5")
+        if isinstance(cnt, int) and not isinstance(cnt, bool):
+            total = cnt
+            if total > 0:
+                max_pages = min(
+                    2000, (int(total) + page_size - 1) // page_size + 2)
+
+    def _store(page, batch):
+        nonlocal last_ok
+        new = 0
+        for p in batch:
+            p["page"] = page
+            key = p.get("uid")
+            if key and key in seen:
+                continue
+            if key:
+                seen.add(key)
+            players.append(p)
+            pending.append(p)
+            new += 1
+        last_ok = page
+        log.info("[城市玩家] 第 %d 页：本页 %d 人，累计 %d%s",
+                 page, new, len(players),
+                 f" / {total}" if total is not None else "")
+        return new
+
+    def _after(page, batch, new):
+        if new == 0:
+            return "end"
+        if len(batch) < page_size:
+            log.info("[城市玩家] 第 %d 页只有 %d 人，不满 %d 人，后面不再翻",
+                     page, len(batch), page_size)
+            return "end"
+        if end_page is not None and page >= end_page:
+            log.info("[城市玩家] 已到指定结束页 %d，本轮停", end_page)
+            return "end"
+        if total is not None and start_page == 0 and len(players) >= int(total):
+            return "end"
+        if total is not None and start_page > 0 and (page + 1) * page_size >= int(total):
+            return "end"
+        if page + 1 >= max_pages:
+            return "end"
+        return "next"
+
+    def _one(page):
+        nonlocal used_country
+        req_type = 3 if page == 0 else 7
+        since = _send(sock, rec, req_type, country=used_country, city=city_id, page=page)
+        cd = _wait(sock, rec, since, req_type)
+        if not isinstance(cd, dict):
+            out["原因"] = (f"翻到第 {page} 页时没有回包（连接断开或超时），"
+                          f"下次用 --city-page {page} 从这里继续")
+            return "stop"
+        ret = cd.get("ret")
+        if ret not in (0, None):
+            out["原因"] = (f"打开城市面板被拒 ret={ret}（停在第 {page} 页），"
+                          f"下次用 --city-page {page} 继续")
+            return "stop"
+        _note_total(cd)
+        got_city = _read_path(cd, "cityData.field3")
+        if page == start_page and got_city not in (None, city_id):
+            if isinstance(owner, int) and owner and owner != used_country:
+                log.info("[城市玩家] 面板回的城市是 %s、归属国 %s，"
+                         "改用归属国重开", got_city, owner)
+                used_country = owner
+                since = _send(sock, rec, req_type, country=used_country,
+                              city=city_id, page=page)
+                cd = _wait(sock, rec, since, req_type)
+                if not isinstance(cd, dict):
+                    out["原因"] = "用归属国重开城市面板没有回包"
+                    return "stop"
+                _note_total(cd)
+                got_city = _read_path(cd, "cityData.field3")
+            if got_city not in (None, city_id):
+                out["原因"] = (f"面板回的城市ID={got_city}，与请求的 {city_id} 不一致")
+                return "stop"
+        if total == 0:
+            return "end"
+        batch = _wait_city_users(sock, rec, since, city_id)
+        return _after(page, batch, _store(page, batch))
+
+    status = _one(start_page)
+    nxt = start_page + 1
+    first_span = True
+    while status == "next":
+        room = (burst - 1) if first_span else burst
+        first_span = False
+        if end_page is not None:
+            room = min(room, end_page - nxt + 1)
+        if isinstance(total, int) and not isinstance(total, bool) and total > 0:
+            last = (int(total) - 1) // page_size
+            room = min(room, last - nxt + 1)
+        room = min(room, max_pages - nxt)
+        if room <= 0:
+            break
+        span_pages = list(range(nxt, nxt + room))
+        got = _burst_city_pages(
+            sock, rec, used_country, city_id, span_pages, timeout=6.0, tag="扫描")
+        for pg in span_pages:
+            item = got.get(pg) or {}
+            cd = item.get("cd")
+            if not isinstance(cd, dict):
+                out["原因"] = (f"翻到第 {pg} 页时没有回包（连接断开或超时），"
+                              f"下次用 --city-page {pg} 从这里继续")
+                status = "stop"
+                break
+            ret = cd.get("ret")
+            if ret not in (0, None):
+                out["原因"] = (f"打开城市面板被拒 ret={ret}（停在第 {pg} 页），"
+                              f"下次用 --city-page {pg} 继续")
+                status = "stop"
+                break
+            _note_total(cd)
+            if total == 0:
+                status = "end"
+                break
+            batch = item.get("batch") or []
+            status = _after(pg, batch, _store(pg, batch))
+            nxt = pg + 1
+            if status != "next":
+                break
+        _flush()
+    _flush()
+    out["owner"] = owner
+    out["userCnt"] = total
+    out["玩家"] = players
+    out["last_page"] = last_ok
+    if not out["原因"] and not players and total != 0:
+        out["原因"] = ("面板开了但没等到玩家列表。"
+                      "空城、或人在别的国家视野外时会这样")
+    return out
+
+
 def lock_target_here(rec, sock, config: dict, city_id: int, uid,
                      page: int = 0, beat=None) -> dict:
     """索敌前打开目标城面板，看这个人还在不在。不走路、不花行动力。
@@ -1437,7 +1610,7 @@ def _hist_since(rec, name, since):
     return rows
 
 
-def _burst_city_pages(sock, rec, country, city_id, pages, timeout=8.0):
+def _burst_city_pages(sock, rec, country, city_id, pages, timeout=8.0, tag="打人"):
     """一次把这几页的翻页请求都发出去，再按页把慢慢回来的名单对上。
 
     回包里的 pageInx 对得上就按页码收。没带回页码就按发送顺序。
@@ -1451,7 +1624,7 @@ def _burst_city_pages(sock, rec, country, city_id, pages, timeout=8.0):
     city_id = int(city_id)
     country = int(country or 0)
     if len(pages) > 1:
-        log.info("[打人] 一次发出第 %d–%d 页", pages[0], pages[-1])
+        log.info("[%s] 一次发出第 %d–%d 页", tag, pages[0], pages[-1])
     first = rec.seq_mark()
     for page in pages:
         req_type = 3 if page == 0 else 7
