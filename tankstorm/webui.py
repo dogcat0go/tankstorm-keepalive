@@ -169,6 +169,8 @@ def _user_out(user: dict) -> dict:
         "admin": bool(user.get("admin")),
         "watch_on": bool(user.get("watch_on")),
         "watch": citydb.can_watch(user),
+        "soul_token_on": bool(user.get("soul_token_on")),
+        "soul_token": citydb.can_soul_token(user),
         "auto_lock": bool(user.get("auto_lock")),
         "hold_min": int(user.get("hold_min") or 0),
         "hold_all": bool(user.get("hold_all")),
@@ -1196,10 +1198,13 @@ def _handler(config: dict):
                     if citydb.account_expired(user.get("expires_at") or ""):
                         raise ValueError("账号已过期")
                     if str(data.get("kind") or "") in (
-                            "strike", "egg", "wargame", "arena", "world", "wish", "gift", "repair_drop",
+                            "strike", "egg", "wargame", "arena", "world", "wish", "soul_token", "gift", "repair_drop",
                             "soul", "badge", "donate", "tribute", "train_book", "skill_book", "stone"
                     ) and not citydb.base_tier(user.get("tier") or ""):
                         raise ValueError("活动助手需要高级pro订阅")
+                    if str(data.get("kind") or "") == "soul_token" and not citydb.can_soul_token(user):
+                        _json(self, 403, {"error": "没有购买军魂领悟令的权限"})
+                        return
                     why = citydb.enqueue_daily_job(user["id"], data.get("kind"), data)
                     if why:
                         raise ValueError(why)
@@ -1470,6 +1475,23 @@ def _handler(config: dict):
                     else:
                         on = bool(raw)
                     why = citydb.set_member_watch(user_id, on)
+                    if why:
+                        raise ValueError(why)
+                    _json(self, 200, {"ok": True, "members": _member_views()})
+                elif path == "/api/admin/members/soul-token":
+                    if not user.get("admin"):
+                        _json(self, 403, {"error": "只有管理员能改军魂领悟令权限"})
+                        return
+                    try:
+                        user_id = int(str(data.get("user_id", "")).strip())
+                    except (TypeError, ValueError):
+                        raise ValueError("账号编号不对") from None
+                    raw = data.get("on")
+                    if isinstance(raw, str):
+                        on = raw.strip().lower() in ("1", "true", "on", "开")
+                    else:
+                        on = bool(raw)
+                    why = citydb.set_member_soul_token(user_id, on)
                     if why:
                         raise ValueError(why)
                     _json(self, 200, {"ok": True, "members": _member_views()})

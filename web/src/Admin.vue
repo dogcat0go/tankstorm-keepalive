@@ -593,6 +593,18 @@ async function saveWatch(m, event) {
   }
 }
 
+async function saveSoulToken(m, event) {
+  const on = !!(event.target && event.target.checked);
+  err.value = "";
+  try {
+    const data = await api("/api/admin/members/soul-token", { user_id: m.id, on });
+    paintMembers(data.members);
+  } catch (e) {
+    if (event.target) event.target.checked = !!m.soul_token_on;
+    err.value = e.message || "请求失败";
+  }
+}
+
 async function saveStormCap(m) {
   err.value = "";
   stormErr.value = { ...stormErr.value, [m.id]: "" };
@@ -1175,6 +1187,11 @@ onUnmounted(() => {
                     监控敌人
                   </label>
                   <p class="muted">默认关。管理员始终可用。勾上后这个账号也能看到并使用监控敌人。</p>
+                  <label class="choice">
+                    <input type="checkbox" :checked="!!m.soul_token_on" @change="saveSoulToken(m, $event)" />
+                    军魂领悟令
+                  </label>
+                  <p class="muted">默认关。管理员始终可用。勾上后这个账号也能在活动助手里看到并购买军魂领悟令。</p>
                   <form class="storm-cap" @submit.prevent="saveStormCap(m)">
                     <label>每日上限
                       <input v-model="m.storm_cap_text" inputmode="numeric" placeholder="不拒绝" />

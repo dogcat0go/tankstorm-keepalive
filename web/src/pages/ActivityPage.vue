@@ -10,6 +10,7 @@ const guildLevel = defineModel("guildLevel", { type: String, required: true });
 const fundBuilding = defineModel("fundBuilding", { type: String, required: true });
 const fundTimes = defineModel("fundTimes", { type: String, required: true });
 const wishTimes = defineModel("wishTimes", { type: String, required: true });
+const soulTokenTimes = defineModel("soulTokenTimes", { type: String, required: true });
 const soulTimes = defineModel("soulTimes", { type: String, required: true });
 const trainCount = defineModel("trainCount", { type: String, required: true });
 const skillLevel = defineModel("skillLevel", { type: String, required: true });
@@ -39,6 +40,8 @@ const props = defineProps({
   runStrike: { type: Function, required: true },
   runEgg: { type: Function, required: true },
   runWish: { type: Function, required: true },
+  runSoulToken: { type: Function, required: true },
+  soulTokenOn: { type: Boolean, default: false },
   runGift: { type: Function, required: true },
   runDrop: { type: Function, required: true },
   runSoul: { type: Function, required: true },
@@ -111,6 +114,7 @@ const printJob = computed(() => props.jobs.find((it) => it.kind === "camp_print"
 const strikeJob = computed(() => props.jobs.find((it) => it.kind === "strike") || null);
 const eggJob = computed(() => props.jobs.find((it) => it.kind === "egg") || null);
 const wishJob = computed(() => props.jobs.find((it) => it.kind === "wish") || null);
+const soulTokenJob = computed(() => props.jobs.find((it) => it.kind === "soul_token") || null);
 const giftJob = computed(() => props.jobs.find((it) => it.kind === "gift") || null);
 const dropJob = computed(() => props.jobs.find((it) => it.kind === "repair_drop") || null);
 const soulJob = computed(() => props.jobs.find((it) => it.kind === "soul") || null);
@@ -378,6 +382,16 @@ function occupyText(occ) {
       </form>
       <p v-if="wishJob">{{ wishJob.status }} {{ wishJob.detail }}<button v-if="wishJob.status === '排队' || wishJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(wishJob).catch((e) => showErr(e.message))">关停</button></p>
       <p class="muted">先开一次面板，再按填写的次数抽。次数 1 到 999。</p>
+    </details>
+    <details v-if="soulTokenOn" class="campaign-box">
+      <summary>军魂领悟令</summary>
+      <form class="lock-row" @submit.prevent="runSoulToken(soulTokenTimes).catch((e) => showErr(e.message))">
+        <span class="switch">购买军魂领悟令</span>
+        <label>个数<input v-model="soulTokenTimes" class="mins" inputmode="numeric" required /></label>
+        <button type="submit">购买</button>
+      </form>
+      <p v-if="soulTokenJob">{{ soulTokenJob.status }} {{ soulTokenJob.detail }}<button v-if="soulTokenJob.status === '排队' || soulTokenJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(soulTokenJob).catch((e) => showErr(e.message))">关停</button></p>
+      <p class="muted">先开活动面板，再按填写的个数买。每个发 type=10、index=2、activetype=2、num=1。这次抓包每个花 20 勋章。个数 1 到 999。</p>
     </details>
     <details class="campaign-box">
       <summary>献礼宝箱</summary>

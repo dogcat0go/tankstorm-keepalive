@@ -3794,6 +3794,46 @@ def wish_once(rec, sock, times=1):
     return True, f"成功：许愿树抽了 {done} 次"
 
 
+def _soul_token_buy(rec, sock):
+    mark = rec.seq_mark()
+    sender.send_frame(sock, "04f8", encode_message({
+        1: ("int32", 10), 2: ("int32", 2),
+        3: ("int32", 2), 4: ("int32", 1),
+    }, omit_zero=False), rec.rc4_c2s)
+    return _await_response(sock, rec, "RseGiftTenMonth", mark, 6.0)
+
+
+def buy_soul_token(rec, sock, times=1):
+    """购买军魂领悟令。2026-12-19 22:15 抓包。
+
+    先开面板 RceGiftTenMonth {type:0, activetype:2}，再买
+    {type:10, index:2, activetype:2, num:1}。这次抓包勋章少了 20。
+    """
+    try:
+        times = int(times)
+    except (TypeError, ValueError):
+        return False, "次数要是数字"
+    if not 1 <= times <= 999:
+        return False, "次数要在 1 到 999"
+    if not isinstance(_month_opt(rec, sock, 0), dict):
+        return False, "失败：没打开活动面板"
+    done = 0
+    while done < times:
+        raise_if_stopped()
+        got = _soul_token_buy(rec, sock)
+        if not isinstance(got, dict):
+            if done:
+                return True, f"成功：买了 {done} 个军魂领悟令，已经买完"
+            return False, "失败：购买军魂领悟令没有回包"
+        if got.get("ret") not in (0, None) or got.get("type") not in (10, None):
+            head = f"已买 {done} 个。" if done else ""
+            return False, head + f"被拒 type={got.get('type')} ret={got.get('ret')}"
+        done += 1
+        if done < times:
+            _nap(0.3)
+    return True, f"成功：买了 {done} 个军魂领悟令"
+
+
 def _admiral_soul(rec, sock):
     mark = rec.seq_mark()
     sender.send_frame(sock, "0450", encode_message({

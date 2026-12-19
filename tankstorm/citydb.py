@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS app_user (
     admin           INTEGER NOT NULL DEFAULT 0,
     auto_lock       INTEGER NOT NULL DEFAULT 0,
     watch_on        INTEGER NOT NULL DEFAULT 0,
+    soul_token_on   INTEGER NOT NULL DEFAULT 0,
     hold_min        INTEGER NOT NULL DEFAULT 0,
     hold_all        INTEGER NOT NULL DEFAULT 1,
     card_max        INTEGER NOT NULL DEFAULT 100,
@@ -483,6 +484,10 @@ def connect(readonly=False, timeout=15):
             if ucols and "watch_on" not in ucols:
                 setup.execute(
                     "ALTER TABLE app_user ADD COLUMN watch_on INTEGER NOT NULL DEFAULT 0")
+                setup.commit()
+            if ucols and "soul_token_on" not in ucols:
+                setup.execute(
+                    "ALTER TABLE app_user ADD COLUMN soul_token_on INTEGER NOT NULL DEFAULT 0")
                 setup.commit()
             if ucols and "hold_min" not in ucols:
                 setup.execute(
@@ -1264,6 +1269,22 @@ def can_watch(user: dict) -> bool:
     return bool(user.get("admin")) or bool(user.get("watch_on"))
 
 
+def can_soul_token(user: dict) -> bool:
+    """管理员始终可以买军魂领悟令。别的账号要单独打开。"""
+    return bool(user.get("admin")) or bool(user.get("soul_token_on"))
+
+
+def soul_token_allowed(user_id: int) -> bool:
+    conn = connect(readonly=True)
+    try:
+        row = conn.execute(
+            "SELECT IFNULL(admin,0), IFNULL(soul_token_on,0) FROM app_user WHERE id=?",
+            (int(user_id or 0),)).fetchone()
+    finally:
+        conn.close()
+    return bool(row and (row[0] or row[1]))
+
+
 def user_tier(user_id: int) -> str:
     conn = connect(readonly=True)
     try:
@@ -1629,7 +1650,8 @@ def list_members() -> list:
             "IFNULL(lock_cards,3), IFNULL(modo_cards,0), IFNULL(region,0), "
             "IFNULL(off_at,''), IFNULL(attack_qq,''), IFNULL(daily_at,''), "
             "storm_cap, IFNULL(storm_used,0), IFNULL(storm_day,''), "
-            "IFNULL(modo_at,''), IFNULL(desk_test,0), IFNULL(watch_on,0) "
+            "IFNULL(modo_at,''), IFNULL(desk_test,0), IFNULL(watch_on,0), "
+            "IFNULL(soul_token_on,0) "
             "FROM app_user ORDER BY id").fetchall()
     finally:
         conn.close()
@@ -1661,6 +1683,7 @@ def list_members() -> list:
             "modo_at": str(row[23] or "").strip(),
             "desk_test": bool(row[24]),
             "watch_on": bool(row[25]),
+            "soul_token_on": bool(row[26]),
         })
     return items
 
@@ -1850,7 +1873,8 @@ def user_by_token(token: str, allow_expired: bool = False):
             "IFNULL(u.retreat_mode,'hops'), IFNULL(u.retreat_hops,3), IFNULL(u.retreat_city,0), "
             "IFNULL(u.retreat_fail,0), "
             "IFNULL(u.lock_cards,3), IFNULL(u.modo_cards,0), IFNULL(u.region,0), "
-            "IFNULL(u.off_at,''), IFNULL(u.desk_test,0), IFNULL(u.watch_on,0) "
+            "IFNULL(u.off_at,''), IFNULL(u.desk_test,0), IFNULL(u.watch_on,0), "
+            "IFNULL(u.soul_token_on,0) "
             "FROM app_session s JOIN app_user u ON u.id=s.user_id WHERE s.token=?",
             (token,)).fetchone()
         if not row or (account_expired(row[3]) and not allow_expired):
@@ -1869,7 +1893,8 @@ def user_by_token(token: str, allow_expired: bool = False):
                 "region": int(row[16] or 0),
                 "off_at": str(row[17] or "").strip(),
                 "desk_test": bool(row[18]),
-                "watch_on": bool(row[19])}
+                "watch_on": bool(row[19]),
+                "soul_token_on": bool(row[20])}
     finally:
         conn.close()
 
@@ -3655,6 +3680,25 @@ def set_member_watch(user_id: int, on: bool) -> str:
     try:
         cur = conn.execute(
             "UPDATE app_user SET watch_on=? WHERE id=?",
+            (1 if on else 0, user_id))
+        if cur.rowcount != 1:
+            conn.commit()
+            return "没有这个账号"
+        conn.commit()
+    finally:
+        conn.close()
+    return ""
+
+
+def set_member_soul_token(user_id: int, on: bool) -> str:
+    """给这个登录账号打开或关掉购买军魂领悟令。管理员不用这一项也能用。成功返回空字符串。"""
+    user_id = int(user_id or 0)
+    if user_id <= 0:
+        return "没有这个账号"
+    conn = connect()
+    try:
+        cur = conn.execute(
+            "UPDATE app_user SET soul_token_on=? WHERE id=?",
             (1 if on else 0, user_id))
         if cur.rowcount != 1:
             conn.commit()
@@ -6925,6 +6969,7 @@ DAILY_KIND_LABEL = {
     "strike": "精准打击",
     "egg": "欢乐砸彩蛋",
     "wish": "许愿树抽奖",
+    "soul_token": "购买军魂领悟令",
     "gift": "开启献礼宝箱",
     "repair_drop": "摧毁建筑修复卡",
     "soul": "将魂兑换",
@@ -6947,7 +6992,7 @@ _BASE_JOB_KINDS = _BASE_LANE
 # 活动助手页面上的执行记录，含成就拨款。日常任务的最近执行不带这些。
 _ACTIVITY_JOB_KINDS = (
     "fund", "guild_camp", "camp_reward", "camp_print", "strike", "egg", "wargame", "arena", "world",
-    "wish", "gift", "repair_drop", "soul", "badge", "donate", "tribute",
+    "wish", "soul_token", "gift", "repair_drop", "soul", "badge", "donate", "tribute",
     "train_book", "skill_book", "stone",
 )
 _DAILY_STATUS = {
@@ -7644,7 +7689,7 @@ def enqueue_due_friday_guild_camp(defaults=None) -> list:
             waiting = conn.execute(
                 "SELECT COUNT(*) FROM daily_job WHERE user_id=? "
                 "AND kind IN ('daily','pve','fund','guild_camp','camp_reward','camp_print','guild_claim','strike','egg','wargame',"
-                "'wish','gift','repair_drop','soul','badge','donate','tribute','train_book','skill_book','stone',"
+                "'wish','soul_token','gift','repair_drop','soul','badge','donate','tribute','train_book','skill_book','stone',"
                 "'arena','world') "
                 "AND status IN ('pending','running')",
                 (user_id,)).fetchone()[0]
@@ -8085,6 +8130,14 @@ def enqueue_daily_job(user_id: int, kind: str, params=None) -> str:
         if not 1 <= times <= 999:
             return "次数要在 1 到 999"
         clean["times"] = times
+    elif kind == "soul_token":
+        try:
+            times = int(str(params.get("times") or "1").strip())
+        except (TypeError, ValueError):
+            return "次数要是数字"
+        if not 1 <= times <= 999:
+            return "次数要在 1 到 999"
+        clean["times"] = times
     elif kind == "soul":
         try:
             times = int(str(params.get("times") or "1").strip())
@@ -8258,7 +8311,7 @@ def enqueue_daily_job(user_id: int, kind: str, params=None) -> str:
         else:
             waiting = conn.execute(
                 "SELECT COUNT(*) FROM daily_job WHERE user_id=? "
-                "AND kind IN ('daily','pve','fund','guild_camp','camp_reward','camp_print','guild_claim','strike','egg','wargame','wish','gift','repair_drop','soul','badge','donate','tribute','train_book','skill_book','stone','arena','world') AND status IN ('pending','running')",
+                "AND kind IN ('daily','pve','fund','guild_camp','camp_reward','camp_print','guild_claim','strike','egg','wargame','wish','soul_token','gift','repair_drop','soul','badge','donate','tribute','train_book','skill_book','stone','arena','world') AND status IN ('pending','running')",
                 (user_id,)).fetchone()[0]
         if int(waiting or 0) >= 3:
             return "还有没做完的，先等这几项"

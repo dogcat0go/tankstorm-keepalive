@@ -52,6 +52,7 @@
   python main.py --lab50                      实验室探索 50 连，默认 1 次
   python main.py --egg                        把剩余彩蛋全部砸开
   python main.py --wish 5                     许愿树抽 5 次。不写次数就是 1 次
+  python main.py --soul-token 1               买 1 个军魂领悟令。不写次数就是 1 个
   python main.py --train-book                 给正在训练的英雄用 1 本训练册
   python main.py --skill-book 4               按背包一半合成 4 级参谋技能书
   python main.py --stone 1                    买 1 个保护石。不写次数就是 1 次
@@ -483,6 +484,10 @@ def main() -> int:
                     metavar="次数",
                     help="连上后许愿树抽 N 次再退出，默认 1。"
                          "先开一次面板，再按次数发 type=8、activetype=2")
+    g4.add_argument("--soul-token", nargs="?", const=1, type=int, default=None,
+                    metavar="个数",
+                    help="连上后购买 N 个军魂领悟令再退出，默认 1。"
+                         "先开面板 type=0、activetype=2，再买 type=10、index=2、num=1")
     g4.add_argument("--gift", action="store_true",
                     help="连上后把背包里的献礼宝箱 30156 全部打开再退出")
     g4.add_argument("--drop-repair", action="store_true",
@@ -544,7 +549,7 @@ def main() -> int:
                 args.pve is not None, args.draw, args.pick, args.lab50 is not None,
                 args.blast is not None, args.egg, args.strike,
                 args.guild_active, args.drop is not None,
-                args.wish is not None, args.gift, args.drop_repair,
+                args.wish is not None, args.soul_token is not None, args.gift, args.drop_repair,
                 args.train_book is not None, args.skill_book is not None,
                 args.stone is not None,
                 args.soul is not None, args.badge, args.donate, args.tribute,
@@ -846,6 +851,12 @@ def main() -> int:
             log.error("许愿次数至少是 1")
             return 1
         return socket_keepalive.run_wish_once(qq, config, args.wish)
+
+    if args.soul_token is not None:
+        if not 1 <= args.soul_token <= 999:
+            log.error("军魂领悟令个数要在 1 到 999")
+            return 1
+        return socket_keepalive.run_soul_token_once(qq, config, args.soul_token)
 
     if args.gift:
         return socket_keepalive.run_gift_once(qq, config)

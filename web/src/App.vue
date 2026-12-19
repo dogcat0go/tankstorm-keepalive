@@ -221,6 +221,7 @@ let guildLevelReady = false;
 const fundBuilding = ref("");
 const fundTimes = ref("1");
 const wishTimes = ref("1");
+const soulTokenTimes = ref("1");
 const soulTimes = ref("1");
 const trainCount = ref("1");
 const skillLevel = ref("4");
@@ -767,6 +768,17 @@ async function runFundCycle() {
     buildings: fundBuildings.map((b) => ({ id: b.id, name: b.name })),
   });
   fundNote.value = "已按列表顺序，一栋拨到被拒再换下一栋";
+  await refreshDaily();
+  await refreshAttacks();
+}
+
+async function runSoulToken(times) {
+  showErr("", "activity");
+  const n = Number(String(times || "").trim());
+  if (!Number.isInteger(n) || n < 1 || n > 999) throw new Error("个数要在 1 到 999");
+  const ok = await confirmUse(`购买 ${n} 个军魂领悟令。每个花 20 勋章。`);
+  if (!ok) return;
+  await api("/api/daily", { kind: "soul_token", times: n });
   await refreshDaily();
   await refreshAttacks();
 }
@@ -1927,6 +1939,7 @@ onUnmounted(() => {
         v-model:fund-building="fundBuilding"
         v-model:fund-times="fundTimes"
         v-model:wish-times="wishTimes"
+        v-model:soul-token-times="soulTokenTimes"
         v-model:soul-times="soulTimes"
         v-model:train-count="trainCount"
         v-model:skill-level="skillLevel"
@@ -1962,6 +1975,8 @@ onUnmounted(() => {
         :run-fund-cycle="runFundCycle"
         :run-egg="runEgg"
         :run-wish="runWish"
+        :run-soul-token="runSoulToken"
+        :soul-token-on="!!(me && me.soul_token)"
         :run-gift="runGift"
         :run-drop="runDrop"
         :run-soul="runSoul"

@@ -3057,13 +3057,18 @@ def _run_one_daily(rec, sock, config, beater, job) -> None:
                 ok, why = daily.egg_probe(rec, sock, on_progress=_show)
                 _show(why)
                 citydb.finish_daily_job(job["id"], "done" if ok else "failed", why)
-            elif kind in ("wish", "gift", "repair_drop", "soul", "badge", "donate",
+            elif kind in ("wish", "soul_token", "gift", "repair_drop", "soul", "badge", "donate",
                           "tribute", "train_book", "skill_book", "stone"):
                 if not citydb.base_tier(citydb.user_tier(job.get("user_id") or 0)):
                     citydb.finish_daily_job(job["id"], "failed", "活动助手需要高级pro订阅")
                     return
+                if kind == "soul_token" and not citydb.soul_token_allowed(job.get("user_id") or 0):
+                    citydb.finish_daily_job(job["id"], "failed", "没有购买军魂领悟令的权限")
+                    return
                 if kind == "wish":
                     ok, why = daily.wish_once(rec, sock, params.get("times") or 1)
+                elif kind == "soul_token":
+                    ok, why = daily.buy_soul_token(rec, sock, params.get("times") or 1)
                 elif kind == "soul":
                     ok, why = daily.soul_exchange(rec, sock, params.get("times") or 1)
                 elif kind == "tribute":
@@ -3296,7 +3301,7 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
         "blast", "factory",
         "daily", "pve", "fund", "guild_camp", "camp_reward", "camp_print", "guild_claim", "strike", "egg", "wargame",
         "arena", "world",
-        "wish", "gift", "repair_drop", "soul", "badge", "donate", "tribute",
+        "wish", "soul_token", "gift", "repair_drop", "soul", "badge", "donate", "tribute",
         "train_book", "skill_book", "stone",
         "chest", "cards", "clean", "drop",
         "haoyin", "admiral", "admiral10", "agent10", "box_mid", "box_high",
@@ -3307,7 +3312,7 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
     def _lane_for(kind):
         if kind in ("daily", "pve", "fund", "guild_camp", "camp_reward", "camp_print", "guild_claim", "strike", "egg", "wargame",
                     "arena", "world",
-                    "wish", "gift", "repair_drop", "soul", "badge", "donate", "tribute",
+                    "wish", "soul_token", "gift", "repair_drop", "soul", "badge", "donate", "tribute",
                     "train_book", "skill_book", "stone", "chest", "blueprint"):
             return "daily"
         if kind == "blast":
@@ -5094,6 +5099,17 @@ def run_skill_book_once(qq, config: dict, level: int) -> int:
     def _work(rec, sock, spec, ctx, beater):
         ok, why = daily.combine_skill_book(rec, sock, level)
         log.info("[参谋技能书] %s", why)
+        log.info("任务执行期间共发心跳 %d 次", beater.count)
+        return 0 if ok else 1
+
+    return _connect_and(qq, config, _work)
+
+
+def run_soul_token_once(qq, config: dict, times: int = 1) -> int:
+    """连一次，购买指定个数的军魂领悟令，看回包后退出。"""
+    def _work(rec, sock, spec, ctx, beater):
+        ok, why = daily.buy_soul_token(rec, sock, times)
+        log.info("[军魂领悟令] %s", why)
         log.info("任务执行期间共发心跳 %d 次", beater.count)
         return 0 if ok else 1
 
