@@ -10,6 +10,7 @@ import DailyPage from "./pages/DailyPage.vue";
 import ActivityPage from "./pages/ActivityPage.vue";
 import BasePage from "./pages/BasePage.vue";
 import WatchPage from "./pages/WatchPage.vue";
+import EnemyPage from "./pages/EnemyPage.vue";
 import QqPage from "./pages/QqPage.vue";
 import ProfilePage from "./pages/ProfilePage.vue";
 import JobGain from "./components/JobGain.vue";
@@ -29,6 +30,8 @@ const items = ref([]);
 const cityCounts = ref([]);
 const subOpen = ref({});
 const cityId = ref("");
+const pageCity = ref("");
+const pageUid = ref("");
 const cities = ref([]);
 const uid = ref("");
 const qqTarget = ref("");
@@ -69,12 +72,12 @@ const clearMode = ref("head");
 const clearFrom = ref("1");
 const clearTo = ref("5");
 const clearWait = ref("0");
-const clearScan = ref("0");
 const clearRetreatMode = ref("off");
 const clearRetreatHops = ref("3");
 const clearRetreatCity = ref("0");
 const clearRetreatFail = ref(false);
 const awayMorale = ref("100");
+const apCardLine = ref("500");
 const clearRows = ref([]);
 const clearNote = ref("");
 const prioUid = ref("");
@@ -1047,17 +1050,22 @@ function pickTab(key) {
   markAttackHere();
 }
 
+function homeTab() {
+  return lookAccount.value ? "epage" : "attack";
+}
+
 function openProfile() {
-  tab.value = tab.value === "profile" && !toolsOn.value ? "attack" : "profile";
+  tab.value = tab.value === "profile" && !toolsOn.value ? homeTab() : "profile";
   markAttackHere();
 }
 
 function openQq() {
-  tab.value = tab.value === "qq" && !toolsOn.value ? "attack" : "qq";
+  tab.value = tab.value === "qq" && !toolsOn.value ? homeTab() : "qq";
   markAttackHere();
 }
 
 const sideOn = computed(() => tab.value === "profile" || tab.value === "qq");
+const lookAccount = computed(() => !!(me.value && me.value.look && !me.value.admin));
 const toolsOn = computed(() => {
   const p = proc.value;
   if (!p || !p.online || p.need_login || p.phase === "login") return false;
@@ -1264,6 +1272,9 @@ function takeUser(user) {
   me.value = user;
   if (!user.base_war && (tab.value === "base" || tab.value === "activity")) tab.value = "attack";
   if (!user.watch && tab.value === "watch") tab.value = "attack";
+  const look = user.look && !user.admin;
+  if (!look && tab.value === "epage") tab.value = "attack";
+  if (look && tab.value !== "watch" && tab.value !== "epage" && tab.value !== "profile" && tab.value !== "qq") tab.value = "epage";
   pveStagesReady = false;
   guildAcceptReady = false;
   guildAcceptNote.value = "";
@@ -1286,13 +1297,13 @@ function takeUser(user) {
   clearFrom.value = String(user.clear_from || 1);
   clearTo.value = String(user.clear_to || 5);
   clearWait.value = String(user.clear_wait ?? 0);
-  clearScan.value = String(user.clear_scan ?? 0);
   const clearPicked = user.clear_retreat_mode;
   clearRetreatMode.value = clearPicked === "hops" || clearPicked === "city" || clearPicked === "off" ? clearPicked : "off";
   clearRetreatHops.value = String(user.clear_retreat_hops ?? 3);
   clearRetreatCity.value = String(user.clear_retreat_city || 0);
   clearRetreatFail.value = !!user.clear_retreat_fail;
   awayMorale.value = String(user.away_morale ?? 100);
+  apCardLine.value = String(user.ap_card_line ?? 500);
   prioVip.value = !!user.clear_prio_vip;
   prioOfficer.value = !!user.clear_prio_officer;
   officerOnly.value = !!user.clear_officer_only;
@@ -1330,7 +1341,7 @@ function pinRetreatCity() {
   }
 }
 
-function addPriority() {
+async function addPriority() {
   showErr("");
   const uid = prioUid.value.trim();
   if (!/^\d{1,32}$/.test(uid)) throw new Error("优先 UID 要是数字");
@@ -1350,12 +1361,12 @@ async function saveClearPlan() {
     page_from: clearFrom.value,
     page_to: clearTo.value,
     wait_min: clearWait.value,
-    scan_sec: clearScan.value,
     retreat_mode: clearRetreatMode.value,
     retreat_hops: clearRetreatHops.value,
     retreat_city: clearRetreatCity.value,
     retreat_fail: clearRetreatFail.value,
     away_morale: awayMorale.value,
+    ap_card_line: apCardLine.value,
     prio_vip: prioVip.value,
     prio_officer: prioOfficer.value,
     officer_only: officerOnly.value,
@@ -1450,6 +1461,11 @@ async function addSub() {
   cityId.value = "";
   uid.value = "";
   await refresh();
+}
+
+async function findEnemyPage() {
+  showErr("", "epage");
+  return api("/api/enemy-page", { city_id: pageCity.value, uid: pageUid.value });
 }
 
 async function removeSub(it) {
@@ -1875,6 +1891,7 @@ onUnmounted(() => {
         :show-err="showErr"
       />
       <AttackStatus
+        v-if="!lookAccount"
         v-show="!sideOn"
         :proc="proc"
         :qr-src="qrSrc"
@@ -1913,12 +1930,13 @@ onUnmounted(() => {
           <p v-for="it in floatJobs" :key="it.id">{{ it.lane === "base" ? "基地战" : "活动" }} {{ it.label }} {{ it.status }} <JobGain :detail="it.detail" /><button v-if="it.status === '排队' || it.status === '正在做'" type="button" class="ghost" @click="(it.lane === 'base' ? cancelBase(it) : cancelDaily(it)).catch((e) => showErr(e.message))">关停</button></p>
         </div>
       </div>
-      <el-menu v-if="toolsOn" class="page-nav" mode="horizontal" :ellipsis="false" :default-active="sideOn ? '' : tab" :key="tab" aria-label="功能" @select="pickTab">
-        <el-menu-item index="attack">国战助手</el-menu-item>
-        <el-menu-item index="daily">日常任务</el-menu-item>
-        <el-menu-item v-if="me && me.base_war" index="base">基地战助手</el-menu-item>
-        <el-menu-item v-if="me && me.base_war" index="activity">活动助手</el-menu-item>
+      <el-menu v-if="toolsOn || lookAccount" class="page-nav" mode="horizontal" :ellipsis="false" :default-active="sideOn ? '' : tab" :key="tab" aria-label="功能" @select="pickTab">
+        <el-menu-item v-if="!lookAccount" index="attack">国战助手</el-menu-item>
+        <el-menu-item v-if="!lookAccount" index="daily">日常任务</el-menu-item>
+        <el-menu-item v-if="!lookAccount && me && me.base_war" index="base">基地战助手</el-menu-item>
+        <el-menu-item v-if="!lookAccount && me && me.base_war" index="activity">活动助手</el-menu-item>
         <el-menu-item v-if="me && me.watch" index="watch">监控敌人</el-menu-item>
+        <el-menu-item v-if="lookAccount" index="epage">查敌人页码</el-menu-item>
       </el-menu>
       <ProfilePage
         v-show="tab === 'profile'"
@@ -2042,7 +2060,7 @@ onUnmounted(() => {
       />
       <WatchPage
         v-if="me && me.watch"
-        v-show="toolsOn && tab === 'watch'"
+        v-show="(toolsOn || lookAccount) && tab === 'watch'"
         v-model:city-id="cityId"
         v-model:uid="uid"
         v-model:lock-cards="lockCards"
@@ -2079,6 +2097,18 @@ onUnmounted(() => {
         :city-text="cityText"
         :show-err="showErr"
       />
+      <EnemyPage
+        v-if="lookAccount"
+        v-show="tab === 'epage'"
+        v-model:city-id="pageCity"
+        v-model:uid="pageUid"
+        :cities="cities"
+        :city-label="cityLabel"
+        :find-page="findEnemyPage"
+        :err="err"
+        :err-at="errAt"
+        :show-err="showErr"
+      />
       <AttackPage
         v-show="toolsOn && tab === 'attack'"
         v-model:attack-city="attackCity"
@@ -2089,12 +2119,12 @@ onUnmounted(() => {
         v-model:clear-from="clearFrom"
         v-model:clear-to="clearTo"
         v-model:clear-wait="clearWait"
-        v-model:clear-scan="clearScan"
         v-model:clear-retreat-mode="clearRetreatMode"
         v-model:clear-retreat-hops="clearRetreatHops"
         v-model:clear-retreat-city="clearRetreatCity"
         v-model:clear-retreat-fail="clearRetreatFail"
         v-model:away-morale="awayMorale"
+        v-model:ap-card-line="apCardLine"
         v-model:prio-uid="prioUid"
         v-model:prio-rank="prioRank"
         v-model:prio-vip="prioVip"

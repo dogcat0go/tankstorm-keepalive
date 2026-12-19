@@ -1356,8 +1356,8 @@ def _scan_one_city(rec, sock, config, city_id, beat, country_id=0, start_page=0,
                    end_page=None, apply_watch=True):
     """拉一座城的一段页：玩家入库，并记下当前归属国。
 
-    apply_watch 为假时只入库，不改订阅在不在。一座城有多段页码时，
-    各段拉完再按见到的人合在一起更新一次。
+    一次发出 10 页，这一批到齐再写入。apply_watch 为假时只入库，不改订阅在不在。
+    一座城有多段页码时，各段拉完再按见到的人合在一起更新一次。
     """
     from . import citydb, country_war
 
@@ -1370,7 +1370,8 @@ def _scan_one_city(rec, sock, config, city_id, beat, country_id=0, start_page=0,
 
     out = country_war.list_city_players(
         rec, sock, config, city_id, country=country_id, beat=beat,
-        on_page=on_page, start_page=start_page, end_page=end_page)
+        on_page=on_page, start_page=start_page, end_page=end_page,
+        burst=country_war.PAGE_BURST)
     players = out.get("玩家") or []
     last = out.get("last_page")
     total = out.get("userCnt")
@@ -1731,7 +1732,7 @@ def run_move_once(qq, config: dict, city_id, sweep=False, country=0) -> int:
 def _cards_used_up(reason: str) -> bool:
     """这一单的恢复卡额度用完了，或者背包里已经没有。算打完，不算没打成。"""
     text = str(reason or "")
-    if "国战恢复卡已用完" in text:
+    if "恢复卡已用完" in text or "两种恢复卡都没有" in text:
         return True
     if "恢复卡" in text and "达到上限" in text:
         return True
@@ -1743,10 +1744,16 @@ def _cards_used_up(reason: str) -> bool:
 
 
 def _person_blocking(reason: str) -> bool:
-    """停下来是因为路上有打不过的人。目标城里清不完不算，那不是通路的问题。"""
+    """停下来是因为路上有打不过的人，或沿途城不能占领也不能借道。
+
+    目标城里清不完不算，那不是通路的问题。
+    城市之间根本没有路，也不在这里等。
+    """
     text = str(reason or "")
     if "这座城清不完" in text:
         return False
+    if "不能占领，也不能借道" in text or "不能占领，暂停移动" in text:
+        return True
     if "挡路" in text or "打不过的人" in text:
         return True
     if "都打不过" in text and "路径" in text:
@@ -2012,7 +2019,7 @@ def _fight_modo(rec, sock, config, beater, job) -> None:
         if why and _person_blocking(why) and (
                 citydb.attack_hold_minutes() > 0 or citydb.attack_hold_always()):
             citydb.park_attack_order(job["id"], show or why, beats=beats)
-            log.info("订单 %s 有人挡路，挂机期间继续看路径", job["id"])
+            log.info("订单 %s 通路被挡住，挂机期间继续看路径", job["id"])
             return
         if why and _person_blocking(why):
             citydb.finish_attack_order(job["id"], "failed", show or why, beats=beats)
@@ -2265,7 +2272,7 @@ def _fight_locked(rec, sock, config, beater, job, from_chain=False) -> dict:
             if action == "park" and (
                     citydb.attack_hold_minutes() > 0 or citydb.attack_hold_always()):
                 citydb.park_attack_order(job["id"], why, beats=beats)
-                log.info("订单 %s 有人挡路，挂机期间继续看路径", job["id"])
+                log.info("订单 %s 通路被挡住，挂机期间继续看路径", job["id"])
                 return {"id": job["id"], "status": status, "why": why,
                         "here": _here_of(out), "done": False, "failed": True,
                         "stop": True, "parked": True}

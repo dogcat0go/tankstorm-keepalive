@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 
 const attackCity = defineModel("attackCity", { type: String, required: true });
 const attackUid = defineModel("attackUid", { type: String, required: true });
@@ -9,12 +9,12 @@ const clearMode = defineModel("clearMode", { type: String, required: true });
 const clearFrom = defineModel("clearFrom", { type: String, required: true });
 const clearTo = defineModel("clearTo", { type: String, required: true });
 const clearWait = defineModel("clearWait", { type: String, required: true });
-const clearScan = defineModel("clearScan", { type: String, required: true });
 const clearRetreatMode = defineModel("clearRetreatMode", { type: String, required: true });
 const clearRetreatHops = defineModel("clearRetreatHops", { type: String, required: true });
 const clearRetreatCity = defineModel("clearRetreatCity", { type: String, required: true });
 const clearRetreatFail = defineModel("clearRetreatFail", { type: Boolean, required: true });
 const awayMorale = defineModel("awayMorale", { type: String, required: true });
+const apCardLine = defineModel("apCardLine", { type: String, required: true });
 const prioUid = defineModel("prioUid", { type: String, required: true });
 const prioRank = defineModel("prioRank", { type: String, required: true });
 const prioVip = defineModel("prioVip", { type: Boolean, required: true });
@@ -56,6 +56,18 @@ const props = defineProps({
 function dropPriority(uid) {
   clearRows.value = clearRows.value.filter((item) => item.uid !== uid);
 }
+
+const prioPage = ref(1);
+const PRIO_SIZE = 10;
+const prioPages = computed(() => Math.max(1, Math.ceil(props.prioShown.length / PRIO_SIZE)));
+const prioPageNo = computed(() => Math.min(prioPage.value, prioPages.value));
+const prioSlice = computed(() => {
+  const start = (prioPageNo.value - 1) * PRIO_SIZE;
+  return props.prioShown.slice(start, start + PRIO_SIZE);
+});
+watch(() => props.prioShown.length, (n, prev) => {
+  if (n > (prev || 0)) prioPage.value = Math.max(1, Math.ceil(n / PRIO_SIZE));
+});
 
 const attackCities = computed(() =>
   props.cities
@@ -127,6 +139,11 @@ function fightingLine(it) {
         </form>
         <p class="muted">有国战订单时先看一次当前士气和所在城市。人不在本国首都，也不在和首都相邻的城里，士气低于这个数，就开一张恢复卡。填 0 不补。本国首都和相邻城里不走这一条，仍只用行动力补士气。保存和下面的清城配置一起生效。</p>
         <form class="lock-row" @submit.prevent="saveClearPlan().catch((e) => showErr(e.message))">
+          <span class="switch">行动力恢复卡</span>
+          <label>士气高于<input v-model="apCardLine" class="mins" inputmode="numeric" required /></label>
+        </form>
+        <p class="muted">行动力不够、要开恢复卡时看当前士气。高于这个数，优先用行动力恢复卡，只补行动力。不高于，或没读到士气，用国战恢复卡，行动力和士气一起补。默认 500。优先的那种背包里没有，就用另一种。填 1030 就总是用国战恢复卡。出城补士气、城外士气太低，仍只用国战恢复卡。保存和下面的清城配置一起生效。</p>
+        <form class="lock-row" @submit.prevent="saveClearPlan().catch((e) => showErr(e.message))">
           <span class="switch">清城扫页</span>
           <label class="choice"><input type="radio" value="head" v-model="clearMode" />前5页</label>
           <label class="choice"><input type="radio" value="range" v-model="clearMode" />指定范围</label>
@@ -156,10 +173,6 @@ function fightingLine(it) {
           <label class="choice"><input type="checkbox" v-model="clearRetreatFail" />没打成也后退</label>
         </form>
         <form class="lock-row" @submit.prevent="saveClearPlan().catch((e) => showErr(e.message))">
-          <span class="switch">扫页冷却</span>
-          <label class="choice">秒<input v-model="clearScan" class="mins" inputmode="numeric" required /></label>
-        </form>
-        <form class="lock-row" @submit.prevent="saveClearPlan().catch((e) => showErr(e.message))">
           <span class="switch">优先类型</span>
           <label class="choice"><input type="checkbox" v-model="prioVip" />VIP</label>
           <label class="choice"><input type="checkbox" v-model="prioOfficer" />官员</label>
@@ -174,17 +187,22 @@ function fightingLine(it) {
           <label>优先级<input v-model="prioRank" class="mins" inputmode="numeric" /></label>
           <button type="submit">添加</button>
         </form>
-        <div v-for="(row, i) in prioShown" :key="row.uid" class="prio-row">
-          <span class="muted">{{ i + 1 }}</span>
+        <div v-for="(row, i) in prioSlice" :key="row.uid" class="prio-row">
+          <span class="muted">{{ (prioPageNo - 1) * PRIO_SIZE + i + 1 }}</span>
           <span>{{ row.uid }}</span>
           <label>优先级<input v-model="row.rank" class="mins" inputmode="numeric" /></label>
           <button type="button" class="ghost" @click="dropPriority(row.uid)">删除</button>
         </div>
+        <p v-if="prioPages > 1" class="muted pager">
+          <button type="button" class="ghost" :disabled="prioPageNo <= 1" @click="prioPage = prioPageNo - 1">上一页</button>
+          第 {{ prioPageNo }} / {{ prioPages }} 页
+          <button type="button" class="ghost" :disabled="prioPageNo >= prioPages" @click="prioPage = prioPageNo + 1">下一页</button>
+        </p>
         <form class="lock-row" @submit.prevent="saveClearPlan().catch((e) => showErr(e.message))">
           <button type="submit">保存</button>
           <span class="muted">{{ clearNote }}</span>
         </form>
-        <p class="muted">只对留空 UID 的清城。攻打号自己扫这些页。优先名单里数字小的先打，同一级按扫到的先后。勾了优先类型时，名单以外命中的人排在其他人前面。VIP 和官员都勾时按扫到的先后，打完再打其余的人。VIP 等级大于 0 算 VIP。国家官职大于 0 算官员。名单上没有对应数字的人排在这些类型后面。再往后的页不打。勾了专门打官员时，只打国家官职大于 0 的人，正在打队员的人仍先打。从扫页起始页往后翻，配置的结束页不再拦住。这一页没有官员，或者要打的人不在打开的这一页，就翻到下一页再找这个人；后面翻完还没有，再从前面的页找一遍。整座城都没有就按没人处理。优先 UID 里不是官员的这一轮不打。扫页冷却是两次扫页至少隔开的秒数，填 0 表示每次出手后的冷却都扫。到点就在那次冷却里再扫，新上来的人按同样的顺序接着打。最多 50 个 UID。这几页打完了、没人，或者还剩打不过的人时，过上面的分钟再启动同一条订单，倒计时写在这一行和下面的订单里。0 表示打完、空了或清不完都结束。再启动时先看目标城还有没有别人：还有人就出发继续打，城里没人就留在原地，按空城再等一轮。人已经在要退到的城里，就不再发移动。打完后退只对留空 UID 的清城，和自动锁敌各配各的。打成了按上面的走法退。没打成要打开「没打成也后退」才退。已经回到所在国首都、被打回去或手动关停时不退，也不会为了后退去开恢复卡。空城再打会先退，再按分钟回来打同一条。后退几座城是朝所选城市走这么远就停，不走进终点。退到指定城市是走进那座城，不打它。两种走法只能选一种。</p>
+        <p class="muted">只对留空 UID 的清城。攻打号自己扫这些页。优先名单里数字小的先打，同一级按扫到的先后。勾了优先类型时，名单以外命中的人排在其他人前面。VIP 和官员都勾时按扫到的先后，打完再打其余的人。VIP 等级大于 0 算 VIP。国家官职大于 0 算官员。名单上没有对应数字的人排在这些类型后面。再往后的页不打。一次扫 10 页，扫完再按优先级一起打，打完再扫后面 10 页。勾了专门打官员时，只打这 10 页里国家官职大于 0 的人，正在打队员的人仍先打。配置的结束页不再拦住，整座城都没有官员就按没人处理。优先 UID 里不是官员的这一轮不打。最多 50 个 UID。这几页打完了、没人，或者还剩打不过的人时，过上面的分钟再启动同一条订单，倒计时写在这一行和下面的订单里。0 表示打完、空了或清不完都结束。再启动时先看目标城还有没有别人：还有人就出发继续打，城里没人就留在原地，按空城再等一轮。人已经在要退到的城里，就不再发移动。打完后退只对留空 UID 的清城，和自动锁敌各配各的。打成了按上面的走法退。没打成要打开「没打成也后退」才退。已经回到所在国首都、被打回去或手动关停时不退，也不会为了后退去开恢复卡。空城再打会先退，再按分钟回来打同一条。后退几座城是朝所选城市走这么远就停，不走进终点。退到指定城市是走进那座城，不打它。两种走法只能选一种。</p>
       </div>
     </template>
     <p v-if="proc && proc.online" class="proc here-row">

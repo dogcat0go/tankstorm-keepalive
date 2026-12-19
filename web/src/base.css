@@ -488,7 +488,7 @@ img.scan-qr { width: 280px; }
 .desk-supply button { grid-column: 1 / -1; margin: 0; padding: 6px 10px; }
 .desk-member-main { display: flex; flex-direction: column; gap: 0; min-width: 0; line-height: 1.35; }
 .desk-member-main .who { font-weight: 600; color: #1a1a1a; }
-.desk-act { position: absolute; z-index: 2; left: 12px; right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 8px; background: #fff; border: 1px solid #d9d1c3; border-radius: 8px; padding: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .12); cursor: auto; touch-action: auto; }
+.desk-act { position: absolute; z-index: 2; left: 50%; top: 50%; transform: translate(-50%, -50%); width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; background: #fff; border: 1px solid #d9d1c3; border-radius: 8px; padding: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .12); cursor: auto; touch-action: auto; }
 .desk-tools { display: flex; flex-wrap: wrap; gap: 6px; }
 .desk-tools button { margin: 0; }
 .desk-lines { margin: 0; padding-left: 18px; }
@@ -520,10 +520,12 @@ img.scan-qr { width: 280px; }
 @media (max-width: 900px) {
   .desk { grid-template-columns: 1fr; }
   .desk-act {
-    position: fixed;
-    z-index: 40;
-    left: 12px;
-    right: 12px;
-    bottom: calc(12px + env(safe-area-inset-bottom));
+    position: absolute;
+    z-index: 2;
+    left: 50%;
+    top: 50%;
+    right: auto;
+    bottom: auto;
+    transform: translate(-50%, -50%);
   }
 }

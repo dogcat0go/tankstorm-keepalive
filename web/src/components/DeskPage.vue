@@ -17,6 +17,7 @@ const teamId = ref(0);
 const supplyDraft = ref({});
 const supplyBusy = ref(0);
 const actOn = ref(false);
+const actAt = ref(null);
 const asked = ref(0);
 const cityId = ref(0);
 const called = ref([]);
@@ -358,7 +359,7 @@ function onMapUp(e) {
   window.removeEventListener("pointercancel", onMapUp);
   if (!tap) return;
   const found = aimed || (hasUp && cityUnder(x, y)) || cityUnder(start.x, start.y);
-  if (found) pick(found);
+  if (found) pick(found, e);
 }
 
 const team = computed(() => view.value.teams.find((t) => t.id === teamId.value) || null);
@@ -369,6 +370,9 @@ const byId = computed(() => {
   return map;
 });
 const city = computed(() => (view.value.cities || []).find((c) => c.id === cityId.value) || null);
+const actStyle = computed(() => actAt.value
+  ? { left: actAt.value.x + "px", top: actAt.value.y + "px" }
+  : null);
 const organizer = computed(() => byId.value[Number(organizerId.value)] || null);
 
 watch(organizer, (who) => {
@@ -758,9 +762,25 @@ function turnLook(step) {
   sendOpen(next);
 }
 
-function pick(c) {
+function placeAct(ev) {
+  const map = mapSvg.value && mapSvg.value.parentElement;
+  if (!map || !ev || typeof ev.clientX !== "number") {
+    actAt.value = null;
+    return;
+  }
+  const box = map.getBoundingClientRect();
+  const halfW = 160;
+  const halfH = 52;
+  actAt.value = {
+    x: Math.min(box.width - 8 - halfW, Math.max(8 + halfW, ev.clientX - box.left)),
+    y: Math.min(box.height - 8 - halfH, Math.max(8 + halfH, ev.clientY - box.top)),
+  };
+}
+
+function pick(c, ev) {
   cityId.value = c.id;
   actOn.value = true;
+  placeAct(ev);
   err.value = "";
   shieldClick = true;
   setTimeout(() => { shieldClick = false; }, 0);
@@ -772,9 +792,9 @@ function keepOpen(e) {
   e.stopPropagation();
 }
 
-function pickCity(c) {
+function pickCity(c, ev) {
   if (dragMoved || !c) return;
-  pick(c);
+  pick(c, ev);
 }
 
 function useTool(op) {
@@ -798,7 +818,7 @@ onUnmounted(() => {
 
 <template>
   <h2>指挥测试</h2>
-  <p class="muted">编队名称默认是国战编队，可以改。创建后填写对方账号发出邀请。对方接受前是等待加入，接受后是已加入；退出或被踢出是已退出。名单上另显示在线或离线、当前所在城市，以及这个号配置的最多恢复卡。城市用保活已经记下的位置，页面每秒看一次。指挥者可以踢人。管理在这个测试页。成员要在自己的页面看到编队，需要在账号配置里勾上「参与指挥测试」。编队任务有开始、暂停和结束。结束之后队员还在，下次可以直接再开始。进行中或暂停时，已加入的号自己的攻打和日常先停，退出或任务结束后再继续。下面是这一次任务的现场战报，最近 50 条，可以按人和结果筛。重新开始、重新点攻打，或者有人加入、退出、被踢，这些记录就清掉。结束之后战报还留着。打不过仍记在原来的战败库。有人被打回去时，没在战败库里的队员会先打这个敌人。点地图上的城，弹出移动、攻打或打开。按住地图拖动，滚轮或双指缩放。点中的城市亮一圈，成员所在的城市也有一圈，人走到哪就跟到哪。指挥者自己会做。已加入的号才会跟着做。右边勾选成员，勾了就只调动勾上的人，不勾是全队一起做。移动只走路。补士气只在本国首都和相邻城，体力要大于 70。攻打会走进敌方城，有人就打，空城会占领，一次最多 8 座城。打开城市在地图上弹出城里的人，一页 15 人，下面可以翻页。敌我都看，并写出城里一共有多少人，打开本身不打，指挥编队还没开启也能打开。攻打或清城如果还没开启，会先问要不要开启。关闭左边可以清城，按各号自己的清城配置打整座城。勾了专门打官员的号只打官员，这一页没有就翻下一页。右边已加入的队员可以改这个号自己的清城恢复卡上限，以及城外士气低于多少时开一张恢复卡。</p>
+  <p class="muted">编队名称默认是国战编队，可以改。创建后填写对方账号发出邀请。对方接受前是等待加入，接受后是已加入。退出或被踢出后，这一行不再显示。名单上另显示在线或离线、当前所在城市，以及这个号配置的最多恢复卡。城市用保活已经记下的位置，页面每秒看一次。指挥者可以踢人。管理在这个测试页。成员要在自己的页面看到编队，需要在账号配置里勾上「参与指挥测试」。编队任务有开始、暂停和结束。结束之后队员还在，下次可以直接再开始。进行中或暂停时，已加入的号自己的攻打和日常先停，退出或任务结束后再继续。下面是这一次任务的现场战报，最近 50 条，可以按人和结果筛。重新开始、重新点攻打，或者有人加入、退出、被踢，这些记录就清掉。结束之后战报还留着。打不过仍记在原来的战败库。有人被打回去时，没在战败库里的队员会先打这个敌人。点地图上的城，弹出移动、攻打或打开。按住地图拖动，滚轮或双指缩放。点中的城市亮一圈，成员所在的城市也有一圈，人走到哪就跟到哪。指挥者自己会做。已加入的号才会跟着做。右边勾选成员，勾了就只调动勾上的人，不勾是全队一起做。移动只走路。补士气只在本国首都和相邻城，体力要大于 70。攻打会走进敌方城，有人就打，空城会占领，一次最多 8 座城。打开城市在地图上弹出城里的人，一页 15 人，下面可以翻页。敌我都看，并写出城里一共有多少人，打开本身不打，指挥编队还没开启也能打开。攻打或清城如果还没开启，会先问要不要开启。关闭左边可以清城，按各号自己的清城配置打整座城。勾了专门打官员的号只打官员，这一页没有就翻下一页。右边已加入的队员可以改这个号自己的清城恢复卡上限，以及城外士气低于多少时开一张恢复卡。</p>
   <p v-if="err" class="err">{{ err }}</p>
   <div class="desk-manage">
     <form class="lock-row" @submit.prevent="makeTeam()">
@@ -851,7 +871,7 @@ onUnmounted(() => {
       @pointerdown="onMapDown">
       <svg v-if="view.cities.length" ref="mapSvg" role="img" aria-label="城市地图">
         <line v-for="e in edges" :key="e.id" :x1="e.x1" :y1="e.y1" :x2="e.x2" :y2="e.y2" />
-        <g v-for="c in view.cities" :key="c.id" :data-city="c.id" @click="pickCity(c)">
+        <g v-for="c in view.cities" :key="c.id" :data-city="c.id" @click="pickCity(c, $event)">
           <circle
             v-if="seated[c.id]"
             class="desk-ring desk-ring-seat"
@@ -880,6 +900,7 @@ onUnmounted(() => {
       <div
         v-if="actOn && city && !lookOn"
         class="desk-act"
+        :style="actStyle"
         role="dialog"
         :aria-label="city.name + ' 的操作'"
         @pointerdown.stop
@@ -918,13 +939,12 @@ onUnmounted(() => {
         <div class="desk-pop-body">
           <table v-if="lookRows.length">
             <thead>
-              <tr><th>名字</th><th>阵营</th><th>UID</th><th>等级</th><th>士气</th><th>战力</th><th></th></tr>
+              <tr><th>名字</th><th>阵营</th><th>等级</th><th>士气</th><th>战力</th><th></th></tr>
             </thead>
             <tbody>
               <tr v-for="p in lookRows" :key="p.uid">
                 <td>{{ p.name || "—" }}</td>
                 <td>{{ sideOf(p) }}</td>
-                <td>{{ p.uid }}</td>
                 <td>{{ p.lvl }}</td>
                 <td>{{ p.morale }}</td>
                 <td>{{ p.power }}</td>

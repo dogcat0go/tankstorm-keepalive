@@ -114,6 +114,7 @@ CREATE TABLE IF NOT EXISTS app_user (
     clear_retreat_fail INTEGER NOT NULL DEFAULT 0,
     modo_cards      INTEGER NOT NULL DEFAULT 0,
     away_morale     INTEGER NOT NULL DEFAULT 100,
+    ap_card_line    INTEGER NOT NULL DEFAULT 500,
     clear_prio_vip  INTEGER NOT NULL DEFAULT 0,
     clear_prio_officer INTEGER NOT NULL DEFAULT 0,
     clear_officer_only INTEGER NOT NULL DEFAULT 0,
@@ -197,6 +198,14 @@ CREATE TABLE IF NOT EXISTS app_session (
     token      TEXT PRIMARY KEY,
     user_id    INTEGER NOT NULL,
     created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS app_login (
+    id      INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    at      TEXT NOT NULL,
+    ip      TEXT NOT NULL,
+    device  TEXT NOT NULL,
+    agent   TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS app_clock (
     user_id    INTEGER PRIMARY KEY,
@@ -573,6 +582,10 @@ def connect(readonly=False, timeout=15):
             if ucols and "away_morale" not in ucols:
                 setup.execute(
                     "ALTER TABLE app_user ADD COLUMN away_morale INTEGER NOT NULL DEFAULT 100")
+                setup.commit()
+            if ucols and "ap_card_line" not in ucols:
+                setup.execute(
+                    "ALTER TABLE app_user ADD COLUMN ap_card_line INTEGER NOT NULL DEFAULT 500")
                 setup.commit()
             if ucols and "clear_prio_vip" not in ucols:
                 setup.execute(
@@ -1246,7 +1259,8 @@ def beijing_clock() -> str:
     return beijing_now().strftime("%H:%M")
 
 
-TIERS = ("初级", "中级", "高级", "高级pro")
+TIERS = ("初级", "中级", "高级", "高级pro", "监控")
+LOOK_TIER = "监控"
 
 
 def attack_tier(tier: str) -> bool:
@@ -1264,9 +1278,19 @@ def base_tier(tier: str) -> bool:
     return (tier or "") == "高级pro"
 
 
+def look_tier(tier: str) -> bool:
+    """监控等级不绑定攻打 QQ。进来可以查敌人页码，也可以监控敌人。"""
+    return (tier or "") == LOOK_TIER
+
+
 def can_watch(user: dict) -> bool:
-    """管理员始终可以监控敌人。别的账号要单独打开。"""
-    return bool(user.get("admin")) or bool(user.get("watch_on"))
+    """管理员始终可以监控敌人。别的账号要单独打开，监控等级直接可以。"""
+    return bool(user.get("admin")) or bool(user.get("watch_on")) or look_tier(user.get("tier") or "")
+
+
+def can_page(user: dict) -> bool:
+    """查敌人在城市第几页。只有监控等级可以，不跟着管理员或监控敌人的勾选走。"""
+    return look_tier(user.get("tier") or "")
 
 
 def can_soul_token(user: dict) -> bool:
@@ -1426,11 +1450,12 @@ def create_user(username: str, password: str, expires_at: str = "", tier: str = 
     """创建账号。用户名已存在返回 None。expires_at 为北京时间日期，空表示不限期。"""
     conn = connect()
     try:
+        picked = tier or "初级"
         cur = conn.execute(
-            "INSERT INTO app_user(username, password_hash, expires_at, tier, hold_all, created_at) "
-            "VALUES (?,?,?,?,1,?)",
+            "INSERT INTO app_user(username, password_hash, expires_at, tier, hold_all, region, created_at) "
+            "VALUES (?,?,?,?,1,?,?)",
             (username, _password_hash(password), (expires_at or "").strip(),
-             tier or "初级", now_ts()))
+             picked, 1 if look_tier(picked) else 0, now_ts()))
         conn.commit()
         return int(cur.lastrowid)
     except sqlite3.IntegrityError:
@@ -1453,11 +1478,18 @@ def set_user_admin(username: str, on: bool) -> bool:
 
 
 def set_user_tier(username: str, tier: str) -> bool:
-    """把账号标成初级、中级、高级或高级pro。没有这个用户返回 False。"""
+    """把账号标成初级、中级、高级、高级pro 或监控。没有这个用户返回 False。"""
     conn = connect()
     try:
-        cur = conn.execute(
-            "UPDATE app_user SET tier=? WHERE username=?", (tier, username))
+        if look_tier(tier):
+            cur = conn.execute(
+                "UPDATE app_user SET tier=?, "
+                "region=CASE WHEN IFNULL(region,0)=0 THEN 1 ELSE region END "
+                "WHERE username=?",
+                (tier, username))
+        else:
+            cur = conn.execute(
+                "UPDATE app_user SET tier=? WHERE username=?", (tier, username))
         conn.commit()
         return cur.rowcount > 0
     finally:
@@ -1518,11 +1550,18 @@ def set_member_tier(user_id: int, tier: str) -> str:
         return "没有这个账号"
     tier = str(tier or "").strip()
     if tier not in TIERS:
-        return "会员等级只能是初级、中级、高级、高级pro"
+        return "会员等级只能是初级、中级、高级、高级pro、监控"
     conn = connect()
     try:
-        cur = conn.execute(
-            "UPDATE app_user SET tier=? WHERE id=?", (tier, user_id))
+        if look_tier(tier):
+            cur = conn.execute(
+                "UPDATE app_user SET tier=?, "
+                "region=CASE WHEN IFNULL(region,0)=0 THEN 1 ELSE region END "
+                "WHERE id=?",
+                (tier, user_id))
+        else:
+            cur = conn.execute(
+                "UPDATE app_user SET tier=? WHERE id=?", (tier, user_id))
         conn.commit()
         if cur.rowcount != 1:
             return "没有这个账号"
@@ -1706,7 +1745,7 @@ def reset_member_settings(user_id: int) -> str:
             "lock_cards=3, "
             "clear_mode='head', clear_from=1, clear_to=5, clear_wait=0, clear_scan=0, "
             "clear_retreat_mode='off', clear_retreat_hops=3, clear_retreat_city=0, "
-            "clear_retreat_fail=0, modo_cards=0, away_morale=100, "
+            "clear_retreat_fail=0, modo_cards=0, away_morale=100, ap_card_line=500, "
             "clear_prio_vip=0, clear_prio_officer=0, clear_officer_only=0, daily_switch=NULL, "
             "daily_at='', daily_last='', modo_at='', modo_last='', off_at='', "
             "open_cards='', clean_items='', drop_items='' "
@@ -1736,7 +1775,7 @@ def admin_create_member(username: str, password: str, tier: str = "初级",
     if len(password) < 6 or len(password) > 72:
         return "密码至少 6 位"
     if tier not in TIERS:
-        return "会员等级只能是初级、中级、高级、高级pro"
+        return "会员等级只能是初级、中级、高级、高级pro、监控"
     if expires_at:
         try:
             day = datetime.strptime(expires_at, "%Y-%m-%d").date()
@@ -1770,7 +1809,7 @@ def delete_member(user_id: int, actor_id: int = 0) -> str:
             return "没有这个账号"
         name = row[0]
         for table in (
-            "watch_sub", "clear_prio", "app_session", "app_clock",
+            "watch_sub", "clear_prio", "app_session", "app_clock", "app_login",
             "lock_card_use", "storm_reject", "atk_order", "daily_job",
         ):
             conn.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
@@ -2003,6 +2042,72 @@ def open_session(username: str) -> str:
         return token
     finally:
         conn.close()
+
+
+def note_login(user_id: int, ip: str, device: str, agent: str) -> None:
+    """记下一次登录成功。每个账号只留最近 40 条。"""
+    user_id = int(user_id or 0)
+    if user_id <= 0:
+        return
+    conn = connect()
+    try:
+        conn.execute(
+            "INSERT INTO app_login(user_id, at, ip, device, agent) VALUES (?,?,?,?,?)",
+            (user_id, now_ts(), str(ip or "")[:64], str(device or "")[:64],
+             str(agent or "")[:300]))
+        conn.execute(
+            "DELETE FROM app_login WHERE user_id=? AND id NOT IN ("
+            "SELECT id FROM app_login WHERE user_id=? ORDER BY id DESC LIMIT 40)",
+            (user_id, user_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def list_logins(user_id: int) -> list:
+    """这个账号最近的登录。时间是北京时间。device 只给标记前 8 位。"""
+    conn = connect(readonly=True)
+    try:
+        rows = conn.execute(
+            "SELECT at, ip, device, agent FROM app_login WHERE user_id=? "
+            "ORDER BY id DESC LIMIT 15",
+            (int(user_id or 0),)).fetchall()
+    finally:
+        conn.close()
+    items = []
+    for at, ip, device, agent in rows:
+        text = agent or ""
+        if "Edg/" in text:
+            browser = "Edge"
+        elif "Chrome/" in text:
+            browser = "Chrome"
+        elif "Firefox/" in text:
+            browser = "Firefox"
+        elif "Safari/" in text:
+            browser = "Safari"
+        else:
+            browser = "其他浏览器"
+        if "Windows" in text:
+            system = "Windows"
+        elif "Android" in text:
+            system = "Android"
+        elif "iPhone" in text:
+            system = "iPhone"
+        elif "iPad" in text:
+            system = "iPad"
+        elif "Mac OS" in text:
+            system = "Mac"
+        elif "Linux" in text:
+            system = "Linux"
+        else:
+            system = ""
+        items.append({
+            "at": beijing_ts(at),
+            "ip": ip or "",
+            "device": (device or "")[:8],
+            "browser": browser + (" · " + system if system else ""),
+        })
+    return items
 
 
 def logout_token(token: str) -> None:
@@ -3335,6 +3440,19 @@ def storm_rejects_day(user_id: int) -> int:
     return int(row[0] or 0) if row else 0
 
 
+def _parse_ap_card_line(value):
+    """士气高于这个数，行动力不够时优先用行动力恢复卡。"""
+    if value is None or str(value).strip() == "":
+        return None, "行动力恢复卡要填士气"
+    try:
+        n = int(str(value).strip())
+    except (TypeError, ValueError, AttributeError):
+        return None, "行动力恢复卡的士气要是数字"
+    if n < 0 or n > 1030:
+        return None, "行动力恢复卡的士气要是 0 到 1030"
+    return n, ""
+
+
 def _parse_away_morale(value):
     """城外士气低于这个数就开一张恢复卡。0 表示不补。"""
     if value is None or str(value).strip() == "":
@@ -3351,11 +3469,12 @@ def _parse_away_morale(value):
 def set_clear_plan(user_id: int, mode, page_from, page_to, priority,
                    wait_min=0, scan_sec=0, retreat_mode="off", retreat_hops=3,
                    retreat_city=0, retreat_fail=False, away_morale=100,
-                   prio_vip=False, prio_officer=False, officer_only=False) -> str:
+                   prio_vip=False, prio_officer=False, officer_only=False,
+                   ap_card_line=500) -> str:
     """清城高级配置。前 5 页，或一个页码范围。优先 UID 最多 50 个。
 
     wait_min 是空城后再打的分钟。0 表示空了就结束。
-    scan_sec 是两次扫页至少隔开的秒数。0 表示每次出手冷却都扫。
+    scan_sec 不再使用，保存时记成 0。清城一次扫 10 页，扫完再分析。
     后退是清城自己的走法，不改自动锁敌。
     prio_vip、prio_officer 勾上后，留空 UID 的清城先打这类人。
     officer_only 勾上后，只打官员。这一页没有就翻下一页，直到这座城翻完。
@@ -3403,16 +3522,11 @@ def set_clear_plan(user_id: int, mode, page_from, page_to, priority,
             return "空城周期要是分钟数"
     if wait < 0 or wait > 1440:
         return "空城周期要是 0 到 1440 分钟"
-    if scan_sec is None or str(scan_sec).strip() == "":
-        scan = 0
-    else:
-        try:
-            scan = int(str(scan_sec).strip())
-        except (TypeError, ValueError, AttributeError):
-            return "扫页冷却要是秒数"
-    if scan < 0 or scan > 300:
-        return "扫页冷却要是 0 到 300 秒"
+    scan = 0
     line, why = _parse_away_morale(away_morale)
+    if why:
+        return why
+    ap_line, why = _parse_ap_card_line(ap_card_line)
     if why:
         return why
     flags = []
@@ -3431,9 +3545,10 @@ def set_clear_plan(user_id: int, mode, page_from, page_to, priority,
         conn.execute(
             "UPDATE app_user SET clear_mode=?, clear_from=?, clear_to=?, "
             "clear_wait=?, clear_scan=?, away_morale=?, "
-            "clear_prio_vip=?, clear_prio_officer=?, clear_officer_only=? WHERE id=?",
+            "clear_prio_vip=?, clear_prio_officer=?, clear_officer_only=?, "
+            "ap_card_line=? WHERE id=?",
             (mode, start, end, wait, scan, line, vip_on, officer_on, only_on,
-             int(user_id)))
+             ap_line, int(user_id)))
         conn.execute("DELETE FROM clear_prio WHERE user_id=?", (int(user_id),))
         conn.executemany(
             "INSERT INTO clear_prio(user_id, uid, rank, seq) VALUES (?,?,?,?)",
@@ -3446,7 +3561,7 @@ def set_clear_plan(user_id: int, mode, page_from, page_to, priority,
 
 def clear_settings(user_id: int = 0) -> dict:
     """这个登录账号的清城扫页和优先 UID。名单按优先级、再按添加顺序。"""
-    mode, start, end, wait, scan, away = "head", 1, 5, 0, 0, 100
+    mode, start, end, wait, scan, away, ap_line = "head", 1, 5, 0, 0, 100, 500
     back_mode, back_hops, back_city, back_fail = "off", 3, 0, False
     prio_vip, prio_officer, officer_only = False, False, False
     rows = []
@@ -3460,7 +3575,8 @@ def clear_settings(user_id: int = 0) -> dict:
                 "IFNULL(clear_retreat_mode,'off'), IFNULL(clear_retreat_hops,3), "
                 "IFNULL(clear_retreat_city,0), IFNULL(clear_retreat_fail,0), "
                 "IFNULL(away_morale,100), IFNULL(clear_prio_vip,0), "
-                "IFNULL(clear_prio_officer,0), IFNULL(clear_officer_only,0) "
+                "IFNULL(clear_prio_officer,0), IFNULL(clear_officer_only,0), "
+                "IFNULL(ap_card_line,500) "
                 "FROM app_user WHERE id=?",
                 (user_id,)).fetchone()
             if saved:
@@ -3477,6 +3593,7 @@ def clear_settings(user_id: int = 0) -> dict:
                 prio_vip = bool(saved[10])
                 prio_officer = bool(saved[11])
                 officer_only = bool(saved[12])
+                ap_line = int(saved[13] if saved[13] is not None else 500)
             rows = conn.execute(
                 "SELECT uid, rank FROM clear_prio WHERE user_id=? ORDER BY rank, seq, uid",
                 (user_id,)).fetchall()
@@ -3494,6 +3611,8 @@ def clear_settings(user_id: int = 0) -> dict:
         scan = 0
     if away < 0 or away > 1030:
         away = 100
+    if ap_line < 0 or ap_line > 1030:
+        ap_line = 500
     if back_mode not in ("off", "hops", "city"):
         back_mode = "off"
     if back_hops < 1 or back_hops > 20:
@@ -3509,6 +3628,7 @@ def clear_settings(user_id: int = 0) -> dict:
         "retreat_city": back_city,
         "retreat_fail": back_fail,
         "away_morale": away,
+        "ap_card_line": ap_line,
         "prio_vip": prio_vip,
         "prio_officer": prio_officer,
         "officer_only": officer_only,
@@ -3539,6 +3659,29 @@ def away_card_line(user_id: int = 0) -> int:
     n = int(row[0] if row and row[0] is not None else 100)
     if n < 0 or n > 1030:
         return 100
+    return n
+
+
+def ap_card_line(user_id: int = 0) -> int:
+    """行动力不够时，士气高于这个数优先用行动力恢复卡。默认 500。"""
+    if not user_id:
+        user_id = attack_context_user()
+    user_id = int(user_id or 0)
+    if not user_id:
+        return 500
+    try:
+        conn = connect(readonly=True)
+        try:
+            row = conn.execute(
+                "SELECT IFNULL(ap_card_line,500) FROM app_user WHERE id=?",
+                (user_id,)).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return 500
+    n = int(row[0] if row and row[0] is not None else 500)
+    if n < 0 or n > 1030:
+        return 500
     return n
 
 
@@ -3649,7 +3792,7 @@ def release_due_waits() -> int:
 def clear_fight_plan(user_id: int = 0) -> dict:
     """留给空 UID 的清城。pages 是从 0 开始的页，含首尾。priority 是 UID 到优先级。
 
-    中级仍按前 5 页清城，不带优先名单，也不拉长扫页间隔。
+    中级仍按前 5 页清城，不带优先名单。扫页一次 10 页，不再按秒冷却。
     """
     if not user_id:
         user_id = attack_context_user()
@@ -3663,7 +3806,7 @@ def clear_fight_plan(user_id: int = 0) -> dict:
         pages = (0, 4)
     priority = {row["uid"]: int(row["rank"]) for row in saved["priority"]}
     return {"pages": pages, "priority": priority,
-            "scan_sec": int(saved.get("scan_sec") or 0),
+            "scan_sec": 0,
             "prefer": {
                 "vip": bool(saved.get("prio_vip")),
                 "officer": bool(saved.get("prio_officer")),
@@ -9303,6 +9446,46 @@ def watch_city_ids() -> list:
         conn.close()
 
 
+def shown_page(stored):
+    """扫描记的页从 0 起。监控敌人上的第几页是它加 1。没记过就是 None。"""
+    if stored is None:
+        return None
+    return int(stored) + 1
+
+
+def enemy_page(city_id, uid) -> dict:
+    """这座城扫描结果里，这个人在第几页。页码和监控敌人用的是同一个算法。"""
+    uid = str(uid or "").strip()
+    city_id = int(city_id)
+    conn = connect(readonly=True)
+    try:
+        city = conn.execute(
+            "SELECT name FROM city WHERE id=?", (city_id,)).fetchone()
+        if not city:
+            raise ValueError("这座城不在目录里")
+        row = conn.execute(
+            "SELECT name, page, fetched_at FROM player WHERE city_id=? AND uid=?",
+            (city_id, uid)).fetchone()
+    finally:
+        conn.close()
+    out = {
+        "city_id": city_id,
+        "city_name": city[0] or "",
+        "uid": uid,
+        "name": "",
+        "page": None,
+        "seen_at": "",
+        "found": False,
+    }
+    if not row:
+        return out
+    out["name"] = str(row[0] or "")
+    out["page"] = shown_page(row[1])
+    out["seen_at"] = beijing_ts(row[2] or "")
+    out["found"] = True
+    return out
+
+
 def list_watches(user_id: int) -> list:
     """这个账号的订阅现在在不在。在不在看上一轮扫描记下来的状态。"""
     conn = connect(readonly=True)
@@ -9345,7 +9528,7 @@ def list_watches(user_id: int) -> list:
             "checked": checked,
             "seen_at": beijing_ts(seen or ""),
             "city_scanned_at": beijing_ts(max(scanned) if scanned else ""),
-            "page": None if page is None else int(page) + 1,
+            "page": shown_page(page),
             "created_at": created,
             "skip": bool(int(lock_skip or 0)),
         })
@@ -9415,8 +9598,7 @@ def sync_watch(city_id: int, seen_uids, finished: bool) -> list:
                 (city_id, uid)).fetchone()
             if nrow:
                 name = str(nrow[0] or "").strip()
-                if nrow[1] is not None:
-                    page = int(nrow[1]) + 1
+                page = shown_page(nrow[1])
             if name:
                 conn.execute(
                     "UPDATE watch_sub SET name=? WHERE uid=? AND IFNULL(name,'')!=?",

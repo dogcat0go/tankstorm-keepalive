@@ -13,6 +13,7 @@ const err = ref("");
 const cities = ref([]);
 const members = ref([]);
 const openMember = ref(0);
+const loginView = ref({});
 const openExpiry = ref(0);
 const expiryDraft = ref({});
 const expiryBusy = ref(0);
@@ -27,13 +28,14 @@ const tierNote = ref({});
 const openPwd = ref(0);
 const openFight = ref(0);
 const fightView = ref({});
+const fightPage = ref({});
 const fightErr = ref({});
 const fightBusy = ref(0);
 const pwdDraft = ref({});
 const pwdBusy = ref(0);
 const pwdErr = ref({});
 const pwdNote = ref({});
-const TIERS = ["初级", "中级", "高级", "高级pro"];
+const TIERS = ["初级", "中级", "高级", "高级pro", "监控"];
 const clearing = ref(0);
 const deleting = ref(0);
 const memberErr = ref("");
@@ -661,6 +663,25 @@ function prioTypeText(m) {
 
 function toggleMember(id) {
   openMember.value = openMember.value === id ? 0 : id;
+  if (openMember.value !== id) return;
+  api("/api/admin/members/logins?user_id=" + id).then((data) => {
+    loginView.value = { ...loginView.value, [id]: data.items || [] };
+  }).catch((e) => {
+    loginView.value = { ...loginView.value, [id]: [] };
+    err.value = e.message || "请求失败";
+  });
+}
+
+function fightSlice(id) {
+  const pairs = ((fightView.value[id] || {}).pairs) || [];
+  const pages = Math.max(1, Math.ceil(pairs.length / 10));
+  const page = Math.min(Math.max(1, fightPage.value[id] || 1), pages);
+  const start = (page - 1) * 10;
+  return { rows: pairs.slice(start, start + 10), page, pages, total: pairs.length };
+}
+
+function setFightPage(id, page) {
+  fightPage.value = { ...fightPage.value, [id]: page };
 }
 
 async function toggleFight(m) {
@@ -1002,7 +1023,7 @@ onUnmounted(() => {
         <button type="button" role="tab" :aria-selected="sheet === 'desk'" :class="{ ghost: sheet !== 'desk' }" @click="sheet = 'desk'">指挥测试</button>
       </div>
       <template v-if="sheet === 'members'">
-      <p class="muted">看每个登录账号自己改过的配置。清空后回到默认，档位、有效期、管理、指挥测试、攻打 QQ 和超级强攻拒绝上限不动。点「会员等级」可以改成初级、中级、高级或高级pro。点「有效期」可以设为过期、延长一个月，或改成指定日期。点「改密码」给忘记密码的成员设一个新密码，这个账号已有的登录会退出，之后用新密码登录。过期账号默认不显示，有效期当天仍然有效，没填有效期的一直显示。每页 20 个，点表头可以排序。创建账号不带管理权限，有效期留空就是不限期。删除会连订单、订阅和登录一起去掉，当前登录的管理员不能删自己。</p>
+      <p class="muted">看每个登录账号自己改过的配置。清空后回到默认，档位、有效期、管理、指挥测试、攻打 QQ 和超级强攻拒绝上限不动。点「会员等级」可以改成初级、中级、高级、高级pro 或监控。监控不绑定攻打 QQ，进来可以查敌人页码和监控敌人。点「有效期」可以设为过期、延长一个月，或改成指定日期。点「改密码」给忘记密码的成员设一个新密码，这个账号已有的登录会退出，之后用新密码登录。过期账号默认不显示，有效期当天仍然有效，没填有效期的一直显示。每页 20 个，点表头可以排序。创建账号不带管理权限，有效期留空就是不限期。删除会连订单、订阅和登录一起去掉，当前登录的管理员不能删自己。</p>
       <form class="filters" @submit.prevent="createMember()">
         <label>用户名<input v-model="newName" autocomplete="off" required /></label>
         <label>密码<input v-model="newPassword" type="password" autocomplete="new-password" required /></label>
@@ -1094,7 +1115,7 @@ onUnmounted(() => {
               </tr>
               <tr v-if="openTier === m.id">
                 <td colspan="7" class="member-cfg member-expiry">
-                  <p>当前：{{ m.tier || "初级" }}。中级起可以远程扫码攻打。高级再加上自动索敌、自动锁敌和清城高级配置。高级pro再加上活动助手和基地战。公会战役从初级就能用。</p>
+                  <p>当前：{{ m.tier || "初级" }}。中级起可以远程扫码攻打。高级再加上自动索敌、自动锁敌和清城高级配置。高级pro再加上活动助手和基地战。公会战役从初级就能用。监控不绑定攻打 QQ，进来可以查敌人页码和监控敌人。</p>
                   <form class="expiry-actions" @submit.prevent="saveTier(m)">
                     <label>会员等级
                       <select v-model="tierDraft[m.id]">
@@ -1145,13 +1166,18 @@ onUnmounted(() => {
                   <template v-else-if="fightView[m.id]">
                     <p class="muted">{{ fightView[m.id].username }} 的军事演习。同一对保留最近 10 场简易战报。最近一场留下将领和参谋，点深度解析看。时间是北京时间。</p>
                     <p v-if="fightView[m.id].note" class="muted">{{ fightView[m.id].note }}</p>
-                    <template v-for="pair in fightView[m.id].pairs" :key="pair.uid">
+                    <template v-for="pair in fightSlice(m.id).rows" :key="pair.uid">
                       <p class="wg-saved">{{ pair.name || pair.uid }}</p>
                       <template v-for="fight in pair.fights" :key="pair.uid + '-' + fight.id + '-' + fight.at">
                         <p class="muted">{{ fight.at }}</p>
                         <BattleReport :battle="fight.battle" />
                       </template>
                     </template>
+                    <p v-if="fightSlice(m.id).pages > 1" class="muted pager">
+                      <button type="button" class="ghost" :disabled="fightSlice(m.id).page <= 1" @click="setFightPage(m.id, fightSlice(m.id).page - 1)">上一页</button>
+                      第 {{ fightSlice(m.id).page }} / {{ fightSlice(m.id).pages }} 页，共 {{ fightSlice(m.id).total }} 对
+                      <button type="button" class="ghost" :disabled="fightSlice(m.id).page >= fightSlice(m.id).pages" @click="setFightPage(m.id, fightSlice(m.id).page + 1)">下一页</button>
+                    </p>
                   </template>
                   </div>
                 </td>
@@ -1163,14 +1189,20 @@ onUnmounted(() => {
                     参与指挥测试
                   </label>
                   <p class="muted">勾上之后，这个号在自己的页面能看到编队，可以接受邀请或退出。没勾的号看不到，也不能操作。</p>
+                  <p>最近登录</p>
+                  <p class="muted">记下登录时服务器看到的 IP、浏览器，以及这个浏览器自己的标记。网页拿不到网卡 MAC。同一个人换网络，IP 会变；同一个网络里的人，IP 可能一样。标记一样，就是同一个浏览器。</p>
+                  <p v-if="!loginView[m.id]" class="muted">读取中</p>
+                  <p v-else-if="!loginView[m.id].length" class="muted">还没有登录记录。</p>
+                  <p v-for="(row, i) in loginView[m.id] || []" :key="m.id + '-login-' + i">{{ row.at }} · {{ row.ip }} · {{ row.browser }} · 标记 {{ row.device }}</p>
                   <p>订阅 QQ：{{ m.qq_target || "—" }}</p>
                   <p>挂机：{{ m.hold_all ? "全天候" : "关" }}</p>
                   <p>定时关闭：{{ m.off_at || "未设" }}</p>
                   <p>自动锁敌：{{ m.auto_lock ? "开" : "关" }} · 锁敌恢复卡 {{ m.lock_cards }} 张/小时</p>
                   <p>恢复卡上限：{{ m.card_max }} · 摩多：{{ m.modo_cards || 0 }}</p>
                   <p>城外补士气：{{ m.away_morale ? "士气低于 " + m.away_morale : "不补" }}</p>
+                  <p>行动力恢复卡：士气高于 {{ m.ap_card_line ?? 500 }} 优先用</p>
                   <p>打完后退：{{ retreatText(m.retreat_mode, m.retreat_hops, m.retreat_city, m.retreat_fail) }}</p>
-                  <p>清城扫页：{{ clearPages(m) }} · 空城再打 {{ m.clear_wait ? m.clear_wait + " 分钟" : "结束" }} · 扫页冷却 {{ m.clear_scan ? m.clear_scan + " 秒" : "每次出手" }}</p>
+                  <p>清城扫页：{{ clearPages(m) }} · 一次 10 页 · 空城再打 {{ m.clear_wait ? m.clear_wait + " 分钟" : "结束" }}</p>
                   <p>清城后退：{{ retreatText(m.clear_retreat_mode, m.clear_retreat_hops, m.clear_retreat_city, m.clear_retreat_fail) }}</p>
                   <p>优先类型：{{ prioTypeText(m) }}</p>
                   <p>专门打官员：{{ m.clear_officer_only ? "开" : "关" }}</p>
@@ -1186,7 +1218,7 @@ onUnmounted(() => {
                     <input type="checkbox" :checked="!!m.watch_on" @change="saveWatch(m, $event)" />
                     监控敌人
                   </label>
-                  <p class="muted">默认关。管理员始终可用。勾上后这个账号也能看到并使用监控敌人。</p>
+                  <p class="muted">默认关。管理员始终可用。勾上后这个账号也能看到并使用监控敌人，仍然要绑定攻打 QQ。查页码不在这里开，把会员等级改成监控。</p>
                   <label class="choice">
                     <input type="checkbox" :checked="!!m.soul_token_on" @change="saveSoulToken(m, $event)" />
                     军魂领悟令
