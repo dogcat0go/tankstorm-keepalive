@@ -1817,7 +1817,8 @@ def _handler(config: dict):
                     elif action == "command":
                         why, lines = desk.order(
                             data.get("team_id"), data.get("op"), data.get("city_id"),
-                            data.get("user_ids"), data.get("page"))
+                            data.get("user_ids"), data.get("page"),
+                            data.get("uid"), user["id"], data.get("solo"))
                     elif action == "supply":
                         why = desk.set_member_supply(
                             data.get("team_id"), data.get("user_id"),
