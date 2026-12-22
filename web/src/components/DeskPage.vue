@@ -734,6 +734,34 @@ function runOn(c, op) {
   send("command", body);
 }
 
+function hitPerson(p, together) {
+  if (!team.value || !city.value || busy.value || !p || !p.uid) return;
+  const task = team.value.task;
+  if (task === "pause") {
+    err.value = "编队任务暂停着，先继续";
+    return;
+  }
+  const who = p.name || p.uid;
+  const lead = task === "run" ? "" : "指挥编队还没开启。开启并";
+  const how = together ? "编队里还在的人一起进攻" : "用当前登录的这个号自己打";
+  if (!window.confirm(`${lead}${how} ${who}？`)) return;
+  const body = {
+    team_id: team.value.id,
+    op: "attack",
+    city_id: city.value.id,
+    uid: String(p.uid),
+    solo: !together,
+  };
+  if (task !== "run") {
+    setTask("run").then(() => {
+      if (err.value || !team.value || team.value.task !== "run") return;
+      send("command", body);
+    }).catch(() => {});
+    return;
+  }
+  send("command", body);
+}
+
 function sendOpen(page) {
   if (!team.value || !city.value || busy.value) return;
   if (team.value.task === "pause") {
@@ -818,7 +846,7 @@ onUnmounted(() => {
 
 <template>
   <h2>指挥测试</h2>
-  <p class="muted">编队名称默认是国战编队，可以改。创建后填写对方账号发出邀请。对方接受前是等待加入，接受后是已加入。退出或被踢出后，这一行不再显示。名单上另显示在线或离线、当前所在城市，以及这个号配置的最多恢复卡。城市用保活已经记下的位置，页面每秒看一次。指挥者可以踢人。管理在这个测试页。成员要在自己的页面看到编队，需要在账号配置里勾上「参与指挥测试」。编队任务有开始、暂停和结束。结束之后队员还在，下次可以直接再开始。进行中或暂停时，已加入的号自己的攻打和日常先停，退出或任务结束后再继续。下面是这一次任务的现场战报，最近 50 条，可以按人和结果筛。重新开始、重新点攻打，或者有人加入、退出、被踢，这些记录就清掉。结束之后战报还留着。打不过仍记在原来的战败库。有人被打回去时，没在战败库里的队员会先打这个敌人。点地图上的城，弹出移动、攻打或打开。按住地图拖动，滚轮或双指缩放。点中的城市亮一圈，成员所在的城市也有一圈，人走到哪就跟到哪。指挥者自己会做。已加入的号才会跟着做。右边勾选成员，勾了就只调动勾上的人，不勾是全队一起做。移动只走路。补士气只在本国首都和相邻城，体力要大于 70。攻打会走进敌方城，有人就打，空城会占领，一次最多 8 座城。打开城市在地图上弹出城里的人，一页 15 人，下面可以翻页。敌我都看，并写出城里一共有多少人，打开本身不打，指挥编队还没开启也能打开。攻打或清城如果还没开启，会先问要不要开启。关闭左边可以清城，按各号自己的清城配置打整座城。勾了专门打官员的号只打官员，这一页没有就翻下一页。右边已加入的队员可以改这个号自己的清城恢复卡上限，以及城外士气低于多少时开一张恢复卡。</p>
+  <p class="muted">编队名称默认是国战编队，可以改。创建后填写对方账号发出邀请。对方接受前是等待加入，接受后是已加入。退出或被踢出后，这一行不再显示。名单上另显示在线或离线、当前所在城市，以及这个号配置的最多恢复卡。城市用保活已经记下的位置，页面每秒看一次。指挥者可以踢人。管理在这个测试页。成员要在自己的页面看到编队，需要在账号配置里勾上「参与指挥测试」。编队任务有开始、暂停和结束。结束之后队员还在，下次可以直接再开始。进行中或暂停时，已加入的号自己的攻打和日常先停，退出或任务结束后再继续。下面是这一次任务的现场战报，最近 50 条，可以按人和结果筛。重新开始、重新点攻打，或者有人加入、退出、被踢，这些记录就清掉。结束之后战报还留着。打不过仍记在原来的战败库。有人被打回去时，没在战败库里的队员会先打这个敌人。点地图上的城，弹出移动、攻打或打开。按住地图拖动，滚轮或双指缩放。点中的城市亮一圈，成员所在的城市也有一圈，人走到哪就跟到哪。指挥者自己会做。已加入的号才会跟着做。右边勾选成员，勾了就只调动勾上的人，不勾是全队一起做。移动只走路。补士气只在本国首都和相邻城，体力要大于 70。攻打会走进敌方城，有人就打，空城会占领，一次最多 8 座城。打开城市在地图上弹出城里的人，一页 15 人，下面可以翻页。敌我都看，并写出城里一共有多少人，打开本身不打，指挥编队还没开启也能打开。名单每行右边有单人进攻和一起进攻。单人进攻用当前登录的这个号自己打这一行的人。一起进攻让编队里还在的人一起打这一行的人，已退出的不参加。攻打或清城如果还没开启，会先问要不要开启。关闭左边可以清城，按各号自己的清城配置打整座城。勾了专门打官员的号只打官员，这一页没有就翻下一页。右边已加入的队员可以改这个号自己的清城恢复卡上限，以及城外士气低于多少时开一张恢复卡。</p>
   <p v-if="err" class="err">{{ err }}</p>
   <div class="desk-manage">
     <form class="lock-row" @submit.prevent="makeTeam()">
@@ -939,7 +967,7 @@ onUnmounted(() => {
         <div class="desk-pop-body">
           <table v-if="lookRows.length">
             <thead>
-              <tr><th>名字</th><th>阵营</th><th>等级</th><th>士气</th><th>战力</th><th></th></tr>
+              <tr><th>名字</th><th>阵营</th><th>等级</th><th>士气</th><th>战力</th><th></th><th></th></tr>
             </thead>
             <tbody>
               <tr v-for="p in lookRows" :key="p.uid">
@@ -949,6 +977,10 @@ onUnmounted(() => {
                 <td>{{ p.morale }}</td>
                 <td>{{ p.power }}</td>
                 <td>{{ p.vip ? "VIP" : "" }}<template v-if="p.officer"> 官职{{ p.officer }}</template></td>
+                <td class="desk-hit">
+                  <button type="button" :disabled="busy || !p.uid" @click="hitPerson(p, false)">单人进攻</button>
+                  <button type="button" :disabled="busy || !p.uid" @click="hitPerson(p, true)">一起进攻</button>
+                </td>
               </tr>
             </tbody>
           </table>

@@ -2803,15 +2803,15 @@ def _run_desk_command(rec, sock, config, beater) -> bool:
     """管理页指挥测试排下来的移动、补士气、打开城市、攻打或清城。"""
     from . import citydb, desk
 
-    op, city, page = citydb.take_desk()
+    op, city, page, uid = citydb.take_desk()
     if not op:
         return False
     label = f"{city} {citydb.city_name(city) or ''}".strip()
     try:
-        desk.run_command(rec, sock, config, beater, op, city, page)
+        desk.run_command(rec, sock, config, beater, op, city, page, uid)
     except OSError:
         if _storm_interrupted():
-            citydb.restore_desk(op, city, page)
+            citydb.restore_desk(op, city, page, uid)
             citydb.note_desk_text(f"被超级强攻打断，重新登录后再做 {label or op}")
         else:
             citydb.note_desk_text(f"{label or op} 时连接中断")
@@ -3449,7 +3449,7 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
                         move_told = city
                     elif not city:
                         move_told = 0
-                    op, desk_city, _page = citydb.desk_pending()
+                    op, desk_city, _page, _uid = citydb.desk_pending()
                     mark = f"{op}:{desk_city}" if op else ""
                     if mark and mark != desk_told:
                         citydb.note_desk_text("没有国家面板，先不做这一条")
