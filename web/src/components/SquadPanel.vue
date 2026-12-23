@@ -60,7 +60,7 @@ function task(state) {
 </script>
 
 <template>
-  <p v-if="!squad && idle" class="muted squad-idle">还没有编队。同区同国的指挥者邀请这个账号之后，会显示在这里。</p>
+  <p v-if="!squad && idle" class="muted squad-idle">还没有编队。同一组区服、同国的指挥者邀请这个账号之后，会显示在这里。</p>
   <section v-else-if="squad" class="squad" aria-label="编队">
     <div class="squad-head">
       <div>
@@ -101,7 +101,7 @@ function task(state) {
       </label>
       <button type="submit" :disabled="busy">邀请</button>
     </form>
-    <p v-if="lead" class="muted">同区同国家才能邀请。还没从游戏读到国家的可以先邀请。</p>
+    <p v-if="lead" class="muted">同一组区服、同国家才能邀请。还没从游戏读到国家的可以先邀请。</p>
     <div class="squad-roster">
       <div v-for="m in roster" :key="m.id" class="squad-member">
         <span class="who">{{ m.username }}</span>

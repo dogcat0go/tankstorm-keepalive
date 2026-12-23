@@ -5,7 +5,7 @@
 # （第 3 版，或你选择的任何更新版本）之条款，再分发和/或修改它。
 # 本程序希望能有用，但不提供任何担保；甚至不含适销性或特定用途适用性的默示担保。
 # 详见随附的 LICENSE 文件，或 <https://www.gnu.org/licenses/>。
-"""管理页的指挥测试：同区同国组队，在地图上点城。
+"""管理页的指挥测试：同一组区服、同国组队，在地图上点城。
 
 城市表没有坐标。位置按已经存下的 CityData 连接来排：
 马奇诺在中心，六座内圈城围着它，再往外是一圈中立城，六个国家贴在外圈。
@@ -29,6 +29,16 @@ _OPS = {
 }
 _ATTACK_STEPS = 8
 _TEAM_NAME = "国战编队"
+# 同一组里的区服可以互相邀请。组外的区号只和自己相同的区号一组。
+_REGION_GROUPS = (
+    (1, 1),
+    (2, 3),
+    (4, 18),
+    (19, 27),
+    (28, 32),
+    (33, 33),
+    (34, 36),
+)
 
 
 def layout_cities(graph: dict):
@@ -292,6 +302,26 @@ def _clean_name(raw) -> tuple:
     return text, ""
 
 
+def region_group(region) -> tuple:
+    """区服所在的组。返回 (起始区, 结束区)；没有区号返回空。"""
+    try:
+        face = int(region or 0)
+    except (TypeError, ValueError):
+        return ()
+    if face <= 0:
+        return ()
+    for start, end in _REGION_GROUPS:
+        if start <= face <= end:
+            return (start, end)
+    return (face, face)
+
+
+def same_region_group(left, right) -> bool:
+    """两个区服是否在同一组。"""
+    a, b = region_group(left), region_group(right)
+    return bool(a) and a == b
+
+
 def create_team(organizer_id, country_id, name=_TEAM_NAME) -> str:
     """编一支队伍。名称空着就是国战编队。组织者自己也在队里。成功返回空字符串。"""
     try:
@@ -455,8 +485,8 @@ def _invite_id(team_id, user_id) -> str:
             return "没有这支编队"
         if int(team[2]) == int(user_id):
             return "指挥者不用邀请自己"
-        if who["region"] != int(team[0]):
-            return "不在同一个区"
+        if not same_region_group(who["region"], team[0]):
+            return "不在同一组区服"
         if who["country"] and who["country"] != int(team[1]):
             return f"这个号的国家是{citydb.country_name(who['country']) or who['country']}"
         other = conn.execute(
