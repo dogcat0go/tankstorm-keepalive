@@ -872,6 +872,22 @@ def _handler(config: dict):
                 from . import desk
                 _json(self, 200, desk.own_seats(user["id"]))
                 return
+            if path == "/api/desk/hits":
+                user = self._user()
+                if not user:
+                    _json(self, 401, {"error": "请先登录"})
+                    return
+                if not user.get("desk_test"):
+                    _json(self, 403, {"error": "这个号没开指挥测试"})
+                    return
+                from . import desk
+                q = parse_qs(urlparse(self.path).query)
+                def _one(key):
+                    return (q.get(key) or [""])[0]
+                _json(self, 200, desk.own_hits(
+                    user["id"], _one("page") or 1, _one("who"),
+                    _one("result"), _one("q")))
+                return
             if path == "/api/admin/qq-log":
                 user = self._user()
                 if not user:

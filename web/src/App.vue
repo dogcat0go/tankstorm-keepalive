@@ -1108,7 +1108,7 @@ async function refreshAttacks() {
 }
 
 async function loadCommandSeats() {
-  if (!me.value || !command.value || !command.value.self || seatBusy) return;
+  if (!me.value || !command.value || command.value.state !== "in" || seatBusy) return;
   seatBusy = true;
   try {
     const data = await api("/api/desk/seats");

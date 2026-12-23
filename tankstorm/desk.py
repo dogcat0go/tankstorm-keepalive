@@ -1080,9 +1080,22 @@ def seats(team_id) -> dict:
     return payload
 
 
+def own_team_id(user_id) -> int:
+    """这个号已加入的编队。还在等待或没入队是 0。"""
+    row = _active_row(user_id)
+    if not row or row[5] != "in":
+        return 0
+    return int(row[0])
+
+
 def own_seats(user_id) -> dict:
-    """指挥者自己的编队。不是指挥者则空。"""
-    return seats(_led_by(user_id))
+    """已加入队员看自己编队的城市和恢复卡。没入队则空。"""
+    return seats(own_team_id(user_id))
+
+
+def own_hits(user_id, page=1, who="", result="", q="") -> dict:
+    """已加入队员看自己编队的现场战报。没入队则空。"""
+    return citydb.list_desk_hits(own_team_id(user_id), page, who, result, q)
 
 
 def _teams() -> list:
