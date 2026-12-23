@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import SquadPanel from "../components/SquadPanel.vue";
+import SquadMap from "../components/SquadMap.vue";
 
 const props = defineProps({
   squad: { type: Object, default: null },
@@ -22,8 +23,10 @@ const hitPages = ref(1);
 const hitWho = ref("");
 const hitResult = ref("");
 const hitQ = ref("");
+const preempt = ref("");
 let hitTimer = 0;
 let hitBusy = false;
+let noticeTimer = 0;
 
 const joined = () => !!(props.squad && props.squad.state === "in");
 
@@ -66,12 +69,27 @@ watch([hitWho, hitResult, hitQ], () => {
   hitPage.value = 1;
 });
 
+async function loadNotice() {
+  if (!joined() || (props.squad && props.squad.self)) return;
+  try {
+    const r = await fetch("/api/desk/notice", { credentials: "same-origin" });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) return;
+    if (data.text) preempt.value = data.text;
+  } catch (e) {
+    /* 提示取不到时下次再看 */
+  }
+}
+
 onMounted(() => {
   loadHits().catch(() => {});
+  loadNotice().catch(() => {});
   hitTimer = setInterval(() => { loadHits().catch(() => {}); }, 2000);
+  noticeTimer = setInterval(() => { loadNotice().catch(() => {}); }, 2000);
 });
 onUnmounted(() => {
   clearInterval(hitTimer);
+  clearInterval(noticeTimer);
 });
 </script>
 
@@ -89,6 +107,11 @@ onUnmounted(() => {
       :kick-member="kickMember"
       :set-task="setTask"
       :answer="answer"
+      :show-err="showErr"
+    />
+    <SquadMap
+      v-if="squad && squad.state === 'in'"
+      :lead="!!squad.self"
       :show-err="showErr"
     />
     <section v-if="squad && squad.state === 'in'" class="desk-hits" aria-label="攻打状态">
@@ -136,5 +159,12 @@ onUnmounted(() => {
         <button type="button" class="ghost" :disabled="hitPage >= hitPages" @click="hitPage += 1; loadHits()">下一页</button>
       </p>
     </section>
+    <div v-if="preempt" class="modal" @click.self="preempt = ''">
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="preempt-title">
+        <h2 id="preempt-title">指挥者已接管</h2>
+        <p>{{ preempt }}</p>
+        <button type="button" @click="preempt = ''">知道了</button>
+      </div>
+    </div>
   </section>
 </template>

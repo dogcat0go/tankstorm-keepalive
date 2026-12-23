@@ -622,7 +622,7 @@ def order(team_id, op, city_id, user_ids=None, page=0, uid="", actor_id=0, solo=
             else:
                 lines.append(f"{name}：和{other}共用攻打 QQ，跟着这一条一起做")
             continue
-        why = citydb.request_desk(who["id"], op, city_id, page, uid)
+        why = citydb.request_desk(who["id"], op, city_id, page, uid, "lead")
         if qq:
             seen[qq] = (name, why)
         if why:
@@ -630,7 +630,7 @@ def order(team_id, op, city_id, user_ids=None, page=0, uid="", actor_id=0, solo=
         else:
             lines.append(f"{name}：已排队，{_OPS[op]}" + (f" {uid}" if uid else ""))
     if solo and actor_id not in seen_ids:
-        why = citydb.request_desk(actor_id, op, city_id, page, uid)
+        why = citydb.request_desk(actor_id, op, city_id, page, uid, "lead")
         name = citydb.username_of(actor_id) or str(actor_id)
         if why:
             lines.append(f"{name}：{why}")
@@ -831,6 +831,7 @@ def run_command(rec, sock, config, beater, op: str, city: int, page: int = 0, ui
             _run_clear(rec, sock, config, beater, city)
     finally:
         citydb.note_desk_driving(False)
+        citydb.clear_desk_run()
 
 
 def _lane():
@@ -1096,6 +1097,81 @@ def own_seats(user_id) -> dict:
 def own_hits(user_id, page=1, who="", result="", q="") -> dict:
     """已加入队员看自己编队的现场战报。没入队则空。"""
     return citydb.list_desk_hits(own_team_id(user_id), page, who, result, q)
+
+
+def own_map(user_id) -> dict:
+    """已加入的人看自己编队的地图。没入队则空。"""
+    team_id = own_team_id(user_id)
+    if not team_id:
+        return {"cities": [], "width": 320, "height": 180, "team": None, "countries": []}
+    graph = citydb.city_map()
+    cities, width, height = layout_cities(graph)
+    team = None
+    for row in _teams():
+        if row["id"] == team_id:
+            team = row
+            break
+    spots = {item["id"]: item for item in seats(team_id).get("roster") or []}
+    if team:
+        for member in team.get("roster") or []:
+            spot = spots.get(member["id"]) or {}
+            if spot.get("here"):
+                member["here"] = spot["here"]
+            if spot.get("here_id"):
+                member["here_id"] = spot["here_id"]
+    return {
+        "cities": cities,
+        "width": width,
+        "height": height,
+        "team": team,
+        "countries": _countries(),
+        "self": int(user_id),
+        "lead": bool(team and int(team.get("organizer_id") or 0) == int(user_id)),
+    }
+
+
+def own_notice(user_id) -> dict:
+    """队员被指挥者抢占时的一次提示。取走就没有了。"""
+    return {"text": citydb.take_desk_preempt(user_id)}
+
+
+def lead_command(user_id, op, city_id, user_ids=None, page=0, uid="", solo=False) -> tuple:
+    """指挥者在自己的组队页下指令。"""
+    team_id = _led_by(user_id)
+    if not team_id:
+        return "你不是编队的指挥者", []
+    return order(team_id, op, city_id, user_ids, page, uid, user_id, solo)
+
+
+def member_act(user_id, op, city_id) -> str:
+    """队员自己移动或单人攻击。低于指挥者。成功返回空字符串。"""
+    op = str(op or "")
+    if op not in ("move", "attack"):
+        return "只能移动或单人攻击"
+    try:
+        user_id = int(user_id)
+        city_id = int(city_id or 0)
+    except (TypeError, ValueError):
+        return "城市不对"
+    row = _active_row(user_id)
+    if not row or row[5] != "in":
+        return "还没加入编队"
+    if int(row[3]) == user_id:
+        return "指挥者请用指挥操作"
+    team = _team_row(int(row[0]))
+    if not team:
+        return "没有这支编队"
+    if team["task"] == "pause":
+        return "编队任务暂停着，先继续"
+    if team["task"] != "run":
+        return "先开始编队任务"
+    if city_id <= 0:
+        return "要选一座城"
+    if op == "attack":
+        owner = int((citydb.city_map().get(city_id) or {}).get("owner") or 0)
+        if owner == int(team["country_id"]):
+            return "这是己方城市"
+    return citydb.request_desk(user_id, op, city_id, 0, "", "self")
 
 
 def _teams() -> list:

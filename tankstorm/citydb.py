@@ -5350,10 +5350,70 @@ def fight_hold() -> str:
     return ""
 
 
-def request_desk(user_id: int, op: str, city_id=0, page=0, uid="") -> str:
-    """给这条攻打线程排一条指挥。成功返回空字符串。打开城市时可指定页，从 0 起。攻打时可指定 UID。"""
+def _desk_src_name(user_id: int) -> str:
+    return _mark_name("desk_src", user_id)
+
+
+def _desk_run_name(user_id: int) -> str:
+    return _mark_name("desk_run", user_id)
+
+
+def _desk_preempt_name(user_id: int) -> str:
+    return _mark_name("desk_preempt", user_id)
+
+
+def desk_order_source(user_id: int = 0) -> str:
+    """还没领走的指挥是谁排的。lead 是指挥者，self 是队员自己。没有则空。"""
+    user_id = int(user_id or 0)
+    if not user_id:
+        return ""
+    src = _signal_value(_desk_src_name(user_id))
+    return src if src in ("lead", "self") else ""
+
+
+def desk_running_source(user_id: int = 0) -> str:
+    """正在做的指挥是谁排的。没有则空。"""
+    user_id = int(user_id or attack_context_user() or 0)
+    if not user_id:
+        return ""
+    src = _signal_value(_desk_run_name(user_id))
+    return src if src in ("lead", "self") else ""
+
+
+def note_desk_preempt(user_id: int) -> None:
+    """指挥者抢占了队员自己的操作。提示只留一条，页面取走就清掉。"""
+    user_id = int(user_id or 0)
+    if user_id <= 0:
+        return
+    _upsert_signal(_desk_preempt_name(user_id), "指挥者已接管，你刚才的操作先停下。")
+
+
+def take_desk_preempt(user_id: int) -> str:
+    """取出并清掉这一次抢占提示。没有则空。"""
+    user_id = int(user_id or 0)
+    if user_id <= 0:
+        return ""
+    name = _desk_preempt_name(user_id)
+    text = " ".join(_signal_value(name).split())
+    if text:
+        _delete_signal(name)
+    return text
+
+
+def clear_desk_run(user_id: int = 0) -> None:
+    user_id = int(user_id or attack_context_user() or 0)
+    if user_id:
+        _delete_signal(_desk_run_name(user_id))
+
+
+def request_desk(user_id: int, op: str, city_id=0, page=0, uid="", source="lead") -> str:
+    """给这条攻打线程排一条指挥。成功返回空字符串。打开城市时可指定页，从 0 起。攻打时可指定 UID。
+
+    source 为 self 时是队员自己操作，低于指挥者。指挥者再排一条会换掉队员自己的，并留下一次提示。
+    """
     user_id = int(user_id or 0)
     op = str(op or "")
+    source = "self" if str(source or "") == "self" else "lead"
     if op not in _DESK_OPS:
         return "没有这个操作"
     try:
@@ -5389,6 +5449,12 @@ def request_desk(user_id: int, op: str, city_id=0, page=0, uid="") -> str:
         return "攻打没在跑，不能操作"
     if status.get("paused"):
         return "攻打暂停着，先点继续"
+    pending_src = desk_order_source(user_id)
+    running_src = desk_running_source(user_id)
+    if source == "self" and (pending_src == "lead" or running_src == "lead"):
+        return "指挥者正在调动，先等这一条"
+    if source == "lead" and (pending_src == "self" or running_src == "self"):
+        note_desk_preempt(user_id)
     verb = {"move": "移动到", "attack": "攻打", "open": "打开", "morale": "补士气", "clear": "清城"}[op]
     where = verb if op == "morale" else f"{verb} {cid} {label}".strip()
     if op == "open" and page > 0:
@@ -5406,6 +5472,7 @@ def request_desk(user_id: int, op: str, city_id=0, page=0, uid="") -> str:
     else:
         mark = f"{op}:{cid}"
     _upsert_signal(_mark_name("desk", user_id), mark)
+    _upsert_signal(_desk_src_name(user_id), source)
     note_desk_text(note, user_id)
     poke_attack(user_id)
     return ""
@@ -5416,6 +5483,7 @@ def clear_desk(user_id: int) -> None:
     user_id = int(user_id or 0)
     if user_id:
         _delete_signal(_mark_name("desk", user_id))
+        _delete_signal(_desk_src_name(user_id))
 
 
 def desk_pending(user_id: int = 0) -> tuple:
@@ -5437,7 +5505,10 @@ def take_desk() -> tuple:
     op, cid, page, uid = desk_pending(user_id)
     if not op:
         return "", 0, 0, ""
+    src = desk_order_source(user_id) or "lead"
     _delete_signal(_mark_name("desk", user_id))
+    _delete_signal(_desk_src_name(user_id))
+    _upsert_signal(_desk_run_name(user_id), src)
     return op, cid, page, uid
 
 
