@@ -3109,7 +3109,7 @@ def retreat_settings(user_id: int = 0, clear=False) -> dict:
         user_id = attack_context_user()
     default_mode = "off" if clear else "hops"
     mode, hops, city_id, on_fail = default_mode, 3, 0, False
-    if clear and not high_tier(_stored_tier(user_id)):
+    if clear and not high_tier(_stored_tier(user_id)) and not desk_strategy_on(user_id):
         return {"mode": "off", "hops": hops, "city_id": 0, "name": "", "on_fail": False}
     if user_id:
         conn = connect(readonly=True)
@@ -3644,7 +3644,7 @@ def away_card_line(user_id: int = 0) -> int:
     if not user_id:
         user_id = attack_context_user()
     user_id = int(user_id or 0)
-    if not user_id or not high_tier(_stored_tier(user_id)):
+    if not user_id or (not high_tier(_stored_tier(user_id)) and not desk_strategy_on(user_id)):
         return 100
     try:
         conn = connect(readonly=True)
@@ -3683,6 +3683,21 @@ def ap_card_line(user_id: int = 0) -> int:
     if n < 0 or n > 1030:
         return 500
     return n
+
+
+def desk_strategy_on(user_id: int = 0) -> bool:
+    """开了指挥测试的号，组队页上的攻打策略按自己保存的来。"""
+    user_id = int(user_id or 0)
+    if user_id <= 0:
+        return False
+    conn = connect(readonly=True)
+    try:
+        row = conn.execute(
+            "SELECT IFNULL(desk_test,0) FROM app_user WHERE id=?",
+            (user_id,)).fetchone()
+    finally:
+        conn.close()
+    return bool(row and row[0])
 
 
 def _stored_tier(user_id: int) -> str:
@@ -3796,7 +3811,7 @@ def clear_fight_plan(user_id: int = 0) -> dict:
     """
     if not user_id:
         user_id = attack_context_user()
-    if not high_tier(_stored_tier(user_id)):
+    if not high_tier(_stored_tier(user_id)) and not desk_strategy_on(user_id):
         return {"pages": (0, 4), "priority": {}, "scan_sec": 0,
                 "prefer": {"vip": False, "officer": False, "only_officer": False}}
     saved = clear_settings(user_id)

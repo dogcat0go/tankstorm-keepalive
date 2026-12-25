@@ -29,6 +29,9 @@ _OPS = {
 }
 _ATTACK_STEPS = 8
 _TEAM_NAME = "国战编队"
+_STRATEGY_MORALE = 500
+_STRATEGY_HOPS_MIN = 1
+_STRATEGY_HOPS_MAX = 2
 # 同一组里的区服可以互相邀请。组外的区号只和自己相同的区号一组。
 _REGION_GROUPS = (
     (1, 1),
@@ -1413,6 +1416,70 @@ def set_accept(user_id, on) -> str:
             citydb.mark_attack_resume(user_id)
         citydb.note_desk_text("已退出编队" if was_in else "已拒绝邀请", user_id)
     return ""
+
+
+def own_strategy(user_id) -> dict:
+    """这个号自己的攻打策略。没开指挥测试也只读自己的。"""
+    saved = citydb.clear_settings(user_id)
+    hops = int(saved.get("retreat_hops") or _STRATEGY_HOPS_MIN)
+    if hops < _STRATEGY_HOPS_MIN or hops > _STRATEGY_HOPS_MAX:
+        hops = _STRATEGY_HOPS_MIN
+    retreat_on = saved.get("retreat_mode") == "hops"
+    morale_on = (not retreat_on) and int(saved.get("away_morale") or 0) > 0
+    return {
+        "prio_officer": bool(saved.get("prio_officer")),
+        "prio_vip": bool(saved.get("prio_vip")),
+        "officer_only": bool(saved.get("officer_only")),
+        "morale_supply": morale_on,
+        "retreat": retreat_on,
+        "retreat_hops": hops,
+        "away_morale": int(saved.get("away_morale") or 0),
+    }
+
+
+def save_strategy(user_id, data) -> str:
+    """保存这个号自己的攻打策略。成功返回空字符串。"""
+    try:
+        user_id = int(user_id)
+    except (TypeError, ValueError):
+        return "没有这个账号"
+    if user_id <= 0:
+        return "没有这个账号"
+    data = data if isinstance(data, dict) else {}
+    saved = citydb.clear_settings(user_id)
+    preset = str(data.get("preset") or "")
+    if preset == "officer_guard":
+        prio_officer, prio_vip, officer_only = True, True, True
+    else:
+        prio_officer = bool(data.get("prio_officer"))
+        prio_vip = bool(data.get("prio_vip"))
+        officer_only = bool(data.get("officer_only"))
+    if preset == "officer_guard":
+        retreat = saved.get("retreat_mode") == "hops"
+        morale_supply = not retreat
+    else:
+        retreat = bool(data.get("retreat"))
+        morale_supply = bool(data.get("morale_supply"))
+    if retreat and morale_supply:
+        return "补士气和撤退只选一种"
+    if not retreat and not morale_supply:
+        morale_supply = True
+    hops = data.get("retreat_hops", saved.get("retreat_hops") or _STRATEGY_HOPS_MIN)
+    try:
+        hops = int(str(hops).strip())
+    except (TypeError, ValueError, AttributeError):
+        return "撤退座数要是 1 到 2"
+    if hops < _STRATEGY_HOPS_MIN or hops > _STRATEGY_HOPS_MAX:
+        if "retreat_hops" in data:
+            return "撤退座数要是 1 到 2"
+        hops = _STRATEGY_HOPS_MIN
+    away = _STRATEGY_MORALE if morale_supply else 0
+    mode = "hops" if retreat else "off"
+    return citydb.set_clear_plan(
+        user_id, saved.get("mode"), saved.get("page_from"), saved.get("page_to"),
+        saved.get("priority"), saved.get("wait_min"), saved.get("scan_sec"),
+        mode, hops, saved.get("retreat_city") or 0, saved.get("retreat_fail"),
+        away, prio_vip, prio_officer, officer_only, saved.get("ap_card_line"))
 
 
 def _countries() -> list:

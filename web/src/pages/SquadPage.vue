@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import SquadPanel from "../components/SquadPanel.vue";
 import SquadMap from "../components/SquadMap.vue";
+import SquadStrategy from "../components/SquadStrategy.vue";
 
 const props = defineProps({
   squad: { type: Object, default: null },
@@ -112,6 +113,10 @@ onUnmounted(() => {
     <SquadMap
       v-if="squad && squad.state === 'in'"
       :lead="!!squad.self"
+      :show-err="showErr"
+    />
+    <SquadStrategy
+      v-if="squad && squad.state === 'in'"
       :show-err="showErr"
     />
     <section v-if="squad && squad.state === 'in'" class="desk-hits" aria-label="攻打状态">
