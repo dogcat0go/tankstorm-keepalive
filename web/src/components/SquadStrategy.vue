@@ -89,14 +89,14 @@ onMounted(() => {
     <form class="lock-row" @submit.prevent="save()">
       <span class="switch">优先类型</span>
       <label class="choice"><input type="checkbox" v-model="prioOfficer" />官员</label>
-      <label class="choice"><input type="checkbox" v-model="prioVip" />卫队</label>
+      <label class="choice"><input type="checkbox" v-model="prioVip" />VIP</label>
     </form>
     <form class="lock-row" @submit.prevent="save()">
       <span class="switch">专门打官员</span>
       <label class="choice"><input type="checkbox" v-model="officerOnly" />只打官职大于 0 的人</label>
     </form>
     <p>
-      <button type="button" :disabled="busy" @click="save('officer_guard')">一键专门打官员、卫队</button>
+      <button type="button" :disabled="busy" @click="save('officer_guard')">一键专门打官员</button>
     </p>
     <form class="lock-row" @submit.prevent="save()">
       <span class="switch">撤退</span>

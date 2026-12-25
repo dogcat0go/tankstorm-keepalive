@@ -1449,7 +1449,7 @@ def save_strategy(user_id, data) -> str:
     saved = citydb.clear_settings(user_id)
     preset = str(data.get("preset") or "")
     if preset == "officer_guard":
-        prio_officer, prio_vip, officer_only = True, True, True
+        prio_officer, prio_vip, officer_only = True, False, True
     else:
         prio_officer = bool(data.get("prio_officer"))
         prio_vip = bool(data.get("prio_vip"))

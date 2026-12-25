@@ -3289,9 +3289,6 @@ def guard_low_morale(sock, rec, config) -> None:
     from . import citydb
 
     line = citydb.away_card_line()
-    if line <= 0:
-        log.info("[国战] 城外补士气设成 0，这次不开恢复卡")
-        return
     conf = (config or {}).get("国战") or {}
     my = int(conf.get("自己国家ID") or 0) or _daily.read_my_country(rec)
     if not my:
@@ -3323,21 +3320,25 @@ def guard_low_morale(sock, rec, config) -> None:
         except Exception:
             log.info("[国战] 看不清首都旁边的城，这次不开恢复卡", exc_info=True)
             return
+    if (not home and morale < MORALE_RETREAT_LINE
+            and citydb.desk_strategy_on(citydb.attack_context_user())):
+        plan = citydb.retreat_settings(citydb.attack_context_user(), clear=True)
+        hops = int(plan.get("hops") or 0)
+        if plan.get("mode") == "hops" and hops in (1, 2):
+            back = retreat_toward(
+                rec, sock, config, name=plan.get("name") or "马奇诺",
+                hops=hops, city_id=int(plan.get("city_id") or 0), mode="hops")
+            log.info("[国战] 士气 %s 低于 %d，撤退 %d 座城：%s",
+                     morale, MORALE_RETREAT_LINE, hops,
+                     (back or {}).get("说明") or "")
+            return
+    if line <= 0:
+        log.info("[国战] 城外补士气设成 0，这次不开恢复卡")
+        return
     if home or morale >= line:
         where = "本国首都或相邻城" if home else "城外"
         log.info("[国战] 人在 %s（%s），士气 %s，低于 %d 才开恢复卡",
                  spot, where, morale, line)
-        if (not home and morale < MORALE_RETREAT_LINE
-                and citydb.desk_strategy_on(citydb.attack_context_user())):
-            plan = citydb.retreat_settings(citydb.attack_context_user(), clear=True)
-            hops = int(plan.get("hops") or 0)
-            if plan.get("mode") == "hops" and hops in (1, 2):
-                back = retreat_toward(
-                    rec, sock, config, name=plan.get("name") or "马奇诺",
-                    hops=hops, city_id=int(plan.get("city_id") or 0), mode="hops")
-                log.info("[国战] 士气 %s 低于 %d，撤退 %d 座城：%s",
-                         morale, MORALE_RETREAT_LINE, hops,
-                         (back or {}).get("说明") or "")
         return
     item = int(conf.get("国战恢复卡物品ID") or CARD_ITEM_ID)
     sent, msg = _use_recovery_card(sock, rec, item, lock_meter=False)
