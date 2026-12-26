@@ -84,19 +84,19 @@ onMounted(() => {
   <section class="desk-hits squad-strategy" aria-label="攻打策略">
     <div class="squad-head">
       <h3 class="squad-title">攻打策略</h3>
-      <p class="muted squad-meta">只改这个号自己的。专门打官员和优先类型沿用原来的清城配置。</p>
+      <p class="muted squad-meta">只改这个号自己的。官员就是卫队，判定仍看官职大于 0。VIP 不是卫队。</p>
     </div>
     <form class="lock-row" @submit.prevent="save()">
       <span class="switch">优先类型</span>
-      <label class="choice"><input type="checkbox" v-model="prioOfficer" />官员</label>
+      <label class="choice"><input type="checkbox" v-model="prioOfficer" />卫队</label>
       <label class="choice"><input type="checkbox" v-model="prioVip" />VIP</label>
     </form>
     <form class="lock-row" @submit.prevent="save()">
-      <span class="switch">专门打官员</span>
-      <label class="choice"><input type="checkbox" v-model="officerOnly" />只打官职大于 0 的人</label>
+      <span class="switch">专门打官员/卫队</span>
+      <label class="choice"><input type="checkbox" v-model="officerOnly" />只打官职大于 0 的卫队</label>
     </form>
     <p>
-      <button type="button" :disabled="busy" @click="save('officer_guard')">一键专门打官员</button>
+      <button type="button" :disabled="busy" @click="save('officer_guard')">一键专门打官员/卫队</button>
     </p>
     <form class="lock-row" @submit.prevent="save()">
       <span class="switch">撤退</span>
