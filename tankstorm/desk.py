@@ -542,7 +542,7 @@ def order(team_id, op, city_id, user_ids=None, page=0, uid="", actor_id=0, solo=
     """让接受了指挥的队员做同一件事。不指定人时组织者自己总是做。
 
     user_ids 有值时只调动这些人，组织者没被点到就不做。
-    uid 有值时按现有攻打订单打这一人。solo 时只用当前登录的这个号。
+    uid 有值时按现有攻打订单打这一人。solo 时只打这一人：带了 user_ids 就只调动这些人，否则只用当前登录的这个号。
     返回 (错误, 每人一行的说明)。
     """
     op = str(op or "")
@@ -561,7 +561,8 @@ def order(team_id, op, city_id, user_ids=None, page=0, uid="", actor_id=0, solo=
             return "当前登录的号不对", []
         if actor_id <= 0:
             return "当前登录的号不对", []
-        user_ids = [actor_id]
+        if user_ids is None:
+            user_ids = [actor_id]
     picked = None
     if user_ids is not None:
         if isinstance(user_ids, (str, int)):
@@ -644,7 +645,7 @@ def order(team_id, op, city_id, user_ids=None, page=0, uid="", actor_id=0, solo=
         else:
             lines.append(f"{name}：已排队，{_OPS[op]}" + (f" {uid}" if uid else ""))
     touch_team_op(team_id)
-    if solo and actor_id not in seen_ids:
+    if solo and actor_id not in seen_ids and actor_id in (picked or []):
         why = citydb.request_desk(actor_id, op, city_id, page, uid, "lead")
         name = citydb.username_of(actor_id) or str(actor_id)
         if why:
@@ -1050,6 +1051,8 @@ def _roster(team_id, organizer_id) -> list:
             "online": online,
             "presence": presence,
             "organizer": who["id"] == int(organizer_id),
+            "country": who["country"],
+            "country_name": citydb.country_name(who["country"]) or "",
             **_place(who, status),
         })
     return out
