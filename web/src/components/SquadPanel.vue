@@ -11,14 +11,23 @@ const props = defineProps({
   kickMember: { type: Function, default: null },
   setTask: { type: Function, default: null },
   answer: { type: Function, default: null },
+  createSquad: { type: Function, default: null },
+  dropSquad: { type: Function, default: null },
+  setup: { type: Object, default: null },
   showErr: { type: Function, default: null },
 });
 
+const TEAM_NAME_MAX = 16;
 const roster = computed(() => (props.squad && props.squad.roster || []).filter((m) => m.state !== "out"));
 const squadName = ref("国战编队");
 const inviteWho = ref("");
+const newName = ref("国战编队");
+const countryId = ref("");
 watch(() => props.squad && props.squad.team_id, () => {
   squadName.value = props.squad && props.squad.name ? props.squad.name : "国战编队";
+}, { immediate: true });
+watch(() => props.setup, (setup) => {
+  if (setup && setup.country) countryId.value = String(setup.country);
 }, { immediate: true });
 
 async function run(job) {
@@ -57,10 +66,38 @@ function task(state) {
   if (!props.setTask) return;
   run(() => props.setTask(state));
 }
+
+function makeTeam() {
+  if (!props.createSquad) return;
+  run(() => props.createSquad(newName.value, Number(countryId.value)));
+}
+
+function drop() {
+  if (!props.dropSquad) return;
+  if (!window.confirm("解散这支编队？队员会离开，可以再创建。")) return;
+  run(() => props.dropSquad());
+}
 </script>
 
 <template>
-  <p v-if="!squad && idle" class="muted squad-idle">还没有编队。同一组区服、同国的指挥者邀请这个账号之后，会显示在这里。</p>
+  <section v-if="!squad && idle" class="squad" aria-label="发起组队">
+    <p class="muted squad-idle">还没有编队。可以自己创建，再邀请同一组区服、同国家的人。别人邀请这个账号之后，会显示在这里。</p>
+    <form v-if="createSquad" class="lock-row" @submit.prevent="makeTeam()">
+      <label>编队名称
+        <input v-model="newName" :maxlength="TEAM_NAME_MAX" placeholder="国战编队" />
+      </label>
+      <label>国家
+        <select v-model="countryId" required :disabled="!!(setup && setup.country)">
+          <option value="" disabled>选国家</option>
+          <option v-for="c in (setup && setup.countries) || []" :key="c.id" :value="String(c.id)">{{ c.name }}</option>
+        </select>
+      </label>
+      <button type="submit" :disabled="busy">创建编队</button>
+    </form>
+    <p v-if="setup && !setup.region" class="muted">这个号还没有区号，进过游戏才会记上。</p>
+    <p v-else-if="setup && !setup.qq" class="muted">这个号还没绑定攻打 QQ。</p>
+    <p v-else class="muted">同一组区服、同国家才能邀请。还没从游戏读到国家的可以先选国家。</p>
+  </section>
   <section v-else-if="squad" class="squad" aria-label="编队">
     <div class="squad-head">
       <div>
@@ -78,6 +115,7 @@ function task(state) {
         <button v-if="squad.task !== 'run'" type="button" :disabled="busy" @click="task('run')">{{ squad.task === "pause" ? "继续" : "开始" }}</button>
         <button v-if="squad.task === 'run'" type="button" class="ghost" :disabled="busy" @click="task('pause')">暂停</button>
         <button v-if="squad.task === 'run' || squad.task === 'pause'" type="button" class="ghost" :disabled="busy" @click="task('idle')">结束</button>
+        <button v-if="dropSquad" type="button" class="ghost" :disabled="busy" @click="drop">解散</button>
       </div>
       <div v-if="!lead && !squad.self && answer" class="squad-head-actions">
         <template v-if="squad.state === 'wait'">
@@ -91,7 +129,7 @@ function task(state) {
     <p v-else-if="!lead && squad.state !== 'wait'" class="muted">已加入。指挥者开始任务之后，这个号会跟着做。任务进行或暂停时，自己的攻打和日常先停。</p>
     <form v-if="lead && renameSquad" class="lock-row" @submit.prevent="rename()">
       <label>编队名称
-        <input v-model="squadName" maxlength="16" />
+        <input v-model="squadName" :maxlength="TEAM_NAME_MAX" />
       </label>
       <button type="submit" :disabled="busy">保存</button>
     </form>

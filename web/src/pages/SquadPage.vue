@@ -12,6 +12,8 @@ const props = defineProps({
   kickMember: { type: Function, default: null },
   setTask: { type: Function, default: null },
   answer: { type: Function, default: null },
+  createSquad: { type: Function, default: null },
+  dropSquad: { type: Function, default: null },
   showErr: { type: Function, default: null },
   err: { type: String, default: "" },
   errAt: { type: String, default: "" },
@@ -25,6 +27,7 @@ const hitWho = ref("");
 const hitResult = ref("");
 const hitQ = ref("");
 const preempt = ref("");
+const setup = ref(null);
 let hitTimer = 0;
 let hitBusy = false;
 let noticeTimer = 0;
@@ -65,10 +68,26 @@ async function loadHits() {
 watch(() => props.squad && props.squad.team_id, () => {
   hitPage.value = 1;
   loadHits().catch(() => {});
+  loadSetup().catch(() => {});
 });
 watch([hitWho, hitResult, hitQ], () => {
   hitPage.value = 1;
 });
+
+async function loadSetup() {
+  if (props.squad) {
+    setup.value = null;
+    return;
+  }
+  try {
+    const r = await fetch("/api/desk/setup", { credentials: "same-origin" });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || "请求失败");
+    setup.value = data;
+  } catch (e) {
+    if (props.showErr) props.showErr(e.message);
+  }
+}
 
 async function loadNotice() {
   if (!joined() || (props.squad && props.squad.self)) return;
@@ -85,6 +104,7 @@ async function loadNotice() {
 onMounted(() => {
   loadHits().catch(() => {});
   loadNotice().catch(() => {});
+  loadSetup().catch(() => {});
   hitTimer = setInterval(() => { loadHits().catch(() => {}); }, 2000);
   noticeTimer = setInterval(() => { loadNotice().catch(() => {}); }, 2000);
 });
@@ -108,6 +128,9 @@ onUnmounted(() => {
       :kick-member="kickMember"
       :set-task="setTask"
       :answer="answer"
+      :create-squad="createSquad"
+      :drop-squad="dropSquad"
+      :setup="setup"
       :show-err="showErr"
     />
     <SquadMap
