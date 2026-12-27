@@ -415,6 +415,39 @@ async function sendOpen(page) {
   }
 }
 
+async function startTask() {
+  const r = await fetch("/api/desk/task", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ state: "run" }),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || "请求失败");
+}
+
+async function clearCity() {
+  if (!city.value || busy.value) return;
+  if (!commanding.value) {
+    if (props.showErr) props.showErr("队员不能清城");
+    return;
+  }
+  const task = (view.value.team && view.value.team.task) || "";
+  const lead = task === "run" ? "" : (task === "pause" ? "指挥编队暂停着。继续并" : "指挥编队还没开启。开启并");
+  if (!window.confirm(`${lead}清城 ${city.value.name}？队里已加入的号都会排。留空 UID，按各号自己的清城页数和恢复卡打整座城。`)) return;
+  busy.value = true;
+  try {
+    if (task !== "run") await startTask();
+    const data = await postAct({ op: "clear", city_id: city.value.id });
+    lines.value = data.lines || [];
+    await loadMap();
+  } catch (e) {
+    if (props.showErr) props.showErr(e.message);
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function hitPerson(p, together) {
   if (!city.value || busy.value || !p || !p.uid) return;
   if (!commanding.value && together) {
@@ -515,9 +548,11 @@ onUnmounted(() => {
         :asked="asked"
         :busy="busy"
         :together="commanding"
+        :clear="commanding"
         @close="lookOn = false"
         @page="sendOpen"
         @hit="hitPerson"
+        @clear="clearCity"
       />
     </div>
     <ul v-if="lines.length" class="desk-lines">
