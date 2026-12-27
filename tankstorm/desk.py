@@ -772,14 +772,11 @@ def _open_city(rec, sock, config, city, country_war, page=0):
     why = str((out or {}).get("原因") or "").strip()
     players = []
     seen = 0
-    self_uid = str(getattr(rec, "uid", "") or "")
     for row in (out or {}).get("玩家") or []:
         if not isinstance(row, dict):
             continue
         seen += 1
         uid = str(row.get("uid") or "")
-        if self_uid and uid == self_uid:
-            continue
         vip = row.get("vipLevel")
         office = row.get("officerPosition")
         country = row.get("countryID")
