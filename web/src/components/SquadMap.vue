@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import CityLook from "./CityLook.vue";
 
 const MAP_MIN_ZOOM = 1;
 const MAP_MAX_ZOOM = 8;
@@ -30,6 +31,8 @@ const props = defineProps({
 const view = ref({ cities: [], width: 320, height: 180, team: null, countries: [], lead: false });
 const cityId = ref(0);
 const actOn = ref(false);
+const lookOn = ref(false);
+const asked = ref(0);
 const actAt = ref(null);
 const mapDrag = ref(false);
 const mapSvg = ref(null);
@@ -85,6 +88,8 @@ const edges = computed(() => {
   return out;
 });
 const commanding = computed(() => !!(props.lead || view.value.lead));
+const lookMembers = computed(() => (view.value.team && view.value.team.roster) || []);
+const countryId = computed(() => Number((view.value.team && view.value.team.country_id) || 0));
 
 function fill(id) {
   return FLAG[Math.abs(Number(id) || 0)] || "#A89880";
@@ -346,25 +351,35 @@ function placeAct(ev) {
 function pick(c, ev) {
   cityId.value = c.id;
   actOn.value = true;
+  lookOn.value = false;
   placeAct(ev);
+}
+
+async function postAct(body) {
+  const path = commanding.value ? "/api/desk/command" : "/api/desk/self";
+  const r = await fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || "请求失败");
+  return data;
 }
 
 async function act(op) {
   if (!city.value || busy.value) return;
+  if (op === "open") {
+    await sendOpen(0);
+    return;
+  }
   busy.value = true;
   try {
     if (!commanding.value && op !== "move" && op !== "attack") {
-      throw new Error("只能移动或单人攻击");
+      throw new Error("只能移动、打开或单人攻击");
     }
-    const path = commanding.value ? "/api/desk/command" : "/api/desk/self";
-    const r = await fetch(path, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ op, city_id: city.value.id }),
-    });
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.error || "请求失败");
+    const data = await postAct({ op, city_id: city.value.id });
     lines.value = data.lines || [];
     actOn.value = false;
     await loadMap();
@@ -375,7 +390,61 @@ async function act(op) {
   }
 }
 
-watch(() => props.lead, () => { actOn.value = false; });
+async function sendOpen(page) {
+  if (!city.value || busy.value) return;
+  const task = (view.value.team && view.value.team.task) || "";
+  if (task === "pause") {
+    if (props.showErr) props.showErr("编队任务暂停着，先继续");
+    return;
+  }
+  busy.value = true;
+  try {
+    lookOn.value = true;
+    asked.value = city.value.id;
+    actOn.value = false;
+    const body = { op: "open", city_id: city.value.id };
+    if (page > 0) body.page = page;
+    const data = await postAct(body);
+    lines.value = data.lines || [];
+    await loadMap();
+  } catch (e) {
+    lookOn.value = false;
+    if (props.showErr) props.showErr(e.message);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function hitPerson(p, together) {
+  if (!city.value || busy.value || !p || !p.uid) return;
+  if (!commanding.value && together) {
+    if (props.showErr) props.showErr("队员不能一起进攻");
+    return;
+  }
+  const who = p.name || p.uid;
+  const how = together ? "编队里还在的人一起进攻" : "用当前登录的这个号自己打";
+  if (!window.confirm(`${how} ${who}？`)) return;
+  busy.value = true;
+  try {
+    const data = await postAct({
+      op: "attack",
+      city_id: city.value.id,
+      uid: String(p.uid),
+      solo: !together,
+    });
+    lines.value = data.lines || [];
+    await loadMap();
+  } catch (e) {
+    if (props.showErr) props.showErr(e.message);
+  } finally {
+    busy.value = false;
+  }
+}
+
+watch(() => props.lead, () => { actOn.value = false; lookOn.value = false; });
+watch(cityId, (id) => {
+  if (lookOn.value && id !== asked.value) lookOn.value = false;
+});
 
 onMounted(() => {
   loadMap().catch((e) => { if (props.showErr) props.showErr(e.message); });
@@ -420,7 +489,7 @@ onUnmounted(() => {
       </svg>
       <p v-else class="muted">城市目录还没装上。</p>
       <div
-        v-if="actOn && city"
+        v-if="actOn && city && !lookOn"
         class="desk-act"
         :style="actStyle"
         role="dialog"
@@ -435,8 +504,21 @@ onUnmounted(() => {
           <button type="button" :disabled="busy" @click="act('move')">移动</button>
           <button v-if="commanding" type="button" :disabled="busy" @click="act('attack')">攻打</button>
           <button v-else type="button" :disabled="busy" @click="act('attack')">单人攻击</button>
+          <button type="button" :disabled="busy" @click="act('open')">打开</button>
         </div>
       </div>
+      <CityLook
+        v-if="lookOn && city"
+        :city="city"
+        :members="lookMembers"
+        :country-id="countryId"
+        :asked="asked"
+        :busy="busy"
+        :together="commanding"
+        @close="lookOn = false"
+        @page="sendOpen"
+        @hit="hitPerson"
+      />
     </div>
     <ul v-if="lines.length" class="desk-lines">
       <li v-for="(line, i) in lines" :key="i">{{ line }}</li>

@@ -1399,7 +1399,9 @@ def _handler(config: dict):
                     from . import desk
                     if not citydb.can_squad(user):
                         raise ValueError("这个号不能用国战组队")
-                    why = desk.member_act(user["id"], data.get("op"), data.get("city_id"))
+                    why = desk.member_act(
+                        user["id"], data.get("op"), data.get("city_id"),
+                        data.get("page"), data.get("uid"), data.get("solo"))
                     if why:
                         raise ValueError(why)
                     _json(self, 200, {"ok": True, "command": desk.command_of(user["id"])})
@@ -1407,6 +1409,10 @@ def _handler(config: dict):
                     from . import desk
                     if not citydb.can_squad(user):
                         raise ValueError("这个号不能用国战组队")
+                    cmd = desk.command_of(user["id"])
+                    if (not cmd.get("self") and str(data.get("uid") or "").strip()
+                            and not data.get("solo")):
+                        raise ValueError("队员不能一起进攻")
                     why, lines = desk.lead_command(
                         user["id"], data.get("op"), data.get("city_id"),
                         data.get("user_ids"), data.get("page"),
