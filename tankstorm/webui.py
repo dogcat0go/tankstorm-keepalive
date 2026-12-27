@@ -1497,7 +1497,8 @@ def _handler(config: dict):
                         raise ValueError("这个号不能用国战组队")
                     why = desk.member_act(
                         user["id"], data.get("op"), data.get("city_id"),
-                        data.get("page"), data.get("uid"), data.get("solo"))
+                        data.get("page"), data.get("uid"), data.get("solo"),
+                        data.get("again"))
                     if why:
                         raise ValueError(why)
                     _json(self, 200, {"ok": True, "command": desk.command_of(user["id"])})

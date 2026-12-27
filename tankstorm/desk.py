@@ -542,7 +542,7 @@ def order(team_id, op, city_id, user_ids=None, page=0, uid="", actor_id=0, solo=
     """让接受了指挥的队员做同一件事。不指定人时组织者自己总是做。
 
     user_ids 有值时只调动这些人，组织者没被点到就不做。
-    uid 有值时按现有攻打订单打这一人。solo 时只用当前登录的这个号。
+    uid 有值时按现有攻打订单打这一人。solo 时只打这一人：带了 user_ids 就只调动这些人，否则只用当前登录的这个号。
     返回 (错误, 每人一行的说明)。
     """
     op = str(op or "")
@@ -561,7 +561,8 @@ def order(team_id, op, city_id, user_ids=None, page=0, uid="", actor_id=0, solo=
             return "当前登录的号不对", []
         if actor_id <= 0:
             return "当前登录的号不对", []
-        user_ids = [actor_id]
+        if user_ids is None:
+            user_ids = [actor_id]
     picked = None
     if user_ids is not None:
         if isinstance(user_ids, (str, int)):
@@ -596,7 +597,7 @@ def order(team_id, op, city_id, user_ids=None, page=0, uid="", actor_id=0, solo=
         return "没有这支编队", []
     if team["task"] == "pause":
         return "编队任务暂停着，先继续", []
-    if team["task"] != "run" and op != "open":
+    if team["task"] != "run" and op != "open" and not solo:
         return "先开始编队任务", []
     if op != "morale" and city_id <= 0:
         return "要选一座城", []
@@ -644,7 +645,7 @@ def order(team_id, op, city_id, user_ids=None, page=0, uid="", actor_id=0, solo=
         else:
             lines.append(f"{name}：已排队，{_OPS[op]}" + (f" {uid}" if uid else ""))
     touch_team_op(team_id)
-    if solo and actor_id not in seen_ids:
+    if solo and actor_id not in seen_ids and actor_id in (picked or []):
         why = citydb.request_desk(actor_id, op, city_id, page, uid, "lead")
         name = citydb.username_of(actor_id) or str(actor_id)
         if why:
@@ -729,7 +730,7 @@ def _run_attack(rec, sock, config, beater, city, country_war):
     _note_here(out)
 
 
-def _run_clear(rec, sock, config, beater, city, uid=""):
+def _run_clear(rec, sock, config, beater, city, uid="", again=False):
     user_id = citydb.attack_context_user()
     uid = str(uid or "").strip()
     label = _label(city)
@@ -754,7 +755,12 @@ def _run_clear(rec, sock, config, beater, city, uid=""):
         return
     citydb.note_desk_text(f"正在攻打 {label} 的 {uid}" if uid else f"正在清城 {label}")
     from . import socket_keepalive
-    socket_keepalive._fight_claimed(rec, sock, config, beater, job)
+    if again and uid:
+        citydb.ignore_fail_once(uid)
+    try:
+        socket_keepalive._fight_claimed(rec, sock, config, beater, job)
+    finally:
+        citydb.clear_ignore_fail()
 
 
 def _open_city(rec, sock, config, city, country_war, page=0):
@@ -816,7 +822,7 @@ def _open_city(rec, sock, config, city, country_war, page=0):
     citydb.note_desk_text(f"打开 {label}：{note}")
 
 
-def run_command(rec, sock, config, beater, op: str, city: int, page: int = 0, uid: str = "") -> None:
+def run_command(rec, sock, config, beater, op: str, city: int, page: int = 0, uid: str = "", again=False) -> None:
     """攻打线程已经领走的一条指挥。连接断了照旧把 OSError 抛出去。"""
     from . import country_war
 
@@ -836,7 +842,7 @@ def run_command(rec, sock, config, beater, op: str, city: int, page: int = 0, ui
         elif op == "open":
             _open_city(rec, sock, config, city, country_war, page)
         elif op == "attack" and uid:
-            _run_clear(rec, sock, config, beater, city, uid)
+            _run_clear(rec, sock, config, beater, city, uid, again)
         elif op == "attack":
             _run_attack(rec, sock, config, beater, city, country_war)
         elif op == "clear":
@@ -1047,6 +1053,8 @@ def _roster(team_id, organizer_id) -> list:
             "online": online,
             "presence": presence,
             "organizer": who["id"] == int(organizer_id),
+            "country": who["country"],
+            "country_name": citydb.country_name(who["country"]) or "",
             **_place(who, status),
         })
     return out
@@ -1161,7 +1169,7 @@ def lead_command(user_id, op, city_id, user_ids=None, page=0, uid="", solo=False
     return order(team_id, op, city_id, user_ids, page, uid, user_id, solo)
 
 
-def member_act(user_id, op, city_id, page=0, uid="", solo=False) -> str:
+def member_act(user_id, op, city_id, page=0, uid="", solo=False, again=False) -> str:
     """队员自己移动、打开城市或单人攻击。低于指挥者。成功返回空字符串。"""
     op = str(op or "")
     uid = str(uid or "").strip()
@@ -1194,7 +1202,7 @@ def member_act(user_id, op, city_id, page=0, uid="", solo=False) -> str:
         return "没有这支编队"
     if team["task"] == "pause":
         return "编队任务暂停着，先继续"
-    if team["task"] != "run" and op != "open":
+    if team["task"] != "run" and op != "open" and not (solo and uid):
         return "先开始编队任务"
     if city_id <= 0:
         return "要选一座城"
@@ -1202,7 +1210,7 @@ def member_act(user_id, op, city_id, page=0, uid="", solo=False) -> str:
         owner = int((citydb.city_map().get(city_id) or {}).get("owner") or 0)
         if owner == int(team["country_id"]):
             return "这是己方城市"
-    why = citydb.request_desk(user_id, op, city_id, page, uid, "self")
+    why = citydb.request_desk(user_id, op, city_id, page, uid, "self", bool(again) and bool(solo) and bool(uid))
     if not why:
         touch_team_op(int(row[0]))
     return why

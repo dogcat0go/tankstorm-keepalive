@@ -2808,7 +2808,7 @@ def _run_desk_command(rec, sock, config, beater) -> bool:
         return False
     label = f"{city} {citydb.city_name(city) or ''}".strip()
     try:
-        desk.run_command(rec, sock, config, beater, op, city, page, uid)
+        desk.run_command(rec, sock, config, beater, op, city, page, uid, bool(citydb.desk_again_uid()))
     except OSError:
         if _storm_interrupted():
             citydb.restore_desk(op, city, page, uid)

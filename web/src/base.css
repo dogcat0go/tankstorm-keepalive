@@ -495,6 +495,7 @@ img.scan-qr { width: 280px; }
 .desk-pop .pager { flex: none; margin: 0; }
 .desk-call { display: flex; flex-direction: column; gap: 4px; }
 .desk-call .desk-member { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 8px 0; border-top: 1px solid #eee; }
+.desk-pop .desk-member button { margin: 0; align-self: flex-start; }
 .desk-call label.desk-member-pick { flex-direction: row; align-items: flex-start; gap: 8px; margin: 0; text-align: left; }
 .desk-call label.desk-member-pick input[type="checkbox"] { width: auto; min-width: 0; margin: 3px 0 0; padding: 0; border: 0; background: transparent; }
 .desk-supply { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; align-items: end; }
