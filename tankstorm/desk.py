@@ -1122,6 +1122,9 @@ def own_map(user_id) -> dict:
                 member["here"] = spot["here"]
             if spot.get("here_id"):
                 member["here_id"] = spot["here_id"]
+            status = citydb.attack_status(member["id"])
+            member["desk_note"] = status.get("desk_note") or ""
+            member["look"] = citydb.load_desk_look(member["id"])
     return {
         "cities": cities,
         "width": width,
@@ -1146,16 +1149,29 @@ def lead_command(user_id, op, city_id, user_ids=None, page=0, uid="", solo=False
     return order(team_id, op, city_id, user_ids, page, uid, user_id, solo)
 
 
-def member_act(user_id, op, city_id) -> str:
-    """队员自己移动或单人攻击。低于指挥者。成功返回空字符串。"""
+def member_act(user_id, op, city_id, page=0, uid="", solo=False) -> str:
+    """队员自己移动、打开城市或单人攻击。低于指挥者。成功返回空字符串。"""
     op = str(op or "")
-    if op not in ("move", "attack"):
-        return "只能移动或单人攻击"
+    uid = str(uid or "").strip()
+    solo = bool(solo)
+    if op == "attack" and uid and not solo:
+        return "队员不能一起进攻"
+    if op not in ("move", "attack", "open"):
+        return "只能移动、打开或单人攻击"
     try:
         user_id = int(user_id)
         city_id = int(city_id or 0)
+        page = int(page or 0)
     except (TypeError, ValueError):
         return "城市不对"
+    if page < 0:
+        return "页码不对"
+    if op != "open":
+        page = 0
+    if uid and (op != "attack" or not uid.isdigit()):
+        return "UID 不对"
+    if op != "attack":
+        uid = ""
     row = _active_row(user_id)
     if not row or row[5] != "in":
         return "还没加入编队"
@@ -1166,15 +1182,15 @@ def member_act(user_id, op, city_id) -> str:
         return "没有这支编队"
     if team["task"] == "pause":
         return "编队任务暂停着，先继续"
-    if team["task"] != "run":
+    if team["task"] != "run" and op != "open":
         return "先开始编队任务"
     if city_id <= 0:
         return "要选一座城"
-    if op == "attack":
+    if op == "attack" and not uid:
         owner = int((citydb.city_map().get(city_id) or {}).get("owner") or 0)
         if owner == int(team["country_id"]):
             return "这是己方城市"
-    return citydb.request_desk(user_id, op, city_id, 0, "", "self")
+    return citydb.request_desk(user_id, op, city_id, page, uid, "self")
 
 
 def _teams() -> list:
