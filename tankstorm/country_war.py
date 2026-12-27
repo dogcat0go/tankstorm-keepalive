@@ -2026,6 +2026,10 @@ def _attack_player(rec, sock, my, uid, times, act, name, cost, cooldown, out,
         if stopped:
             out["停止原因"] = stopped
             break
+        held = citydb.fight_hold()
+        if held:
+            out["停止原因"] = held
+            break
         power, loc, _, panel = _panel(sock, rec, my)
         if power is None:
             panel_miss += 1

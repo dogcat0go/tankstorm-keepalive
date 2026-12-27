@@ -74,6 +74,9 @@ def recover(rec, sock, config, bag) -> str:
     """人在首都时按现有出城逻辑补士气；士气不够再开恢复卡。失败返回原因。"""
     from . import country_war
 
+    held = citydb.fight_hold()
+    if held:
+        return held
     my = _country(rec, config, country_war)
     if not my:
         return "读不到自己的国家，不能补士气"
@@ -124,6 +127,10 @@ def run_clear(rec, sock, config, beater, city, uid="", again=False) -> None:
     max_rounds = limit + _RETRY_PAD
     while rounds < max_rounds:
         rounds += 1
+        held = citydb.fight_hold()
+        if held:
+            citydb.note_desk_text(f"{label} {held}")
+            return
         left = max(0, limit - used)
         if left <= 0 and used > 0:
             citydb.note_desk_text(f"{label} 恢复卡已到上限，{_cap_text(used, limit)}")
@@ -147,6 +154,9 @@ def run_clear(rec, sock, config, beater, city, uid="", again=False) -> None:
         used += int(result.get("cards") or 0)
         bag["used"] = used
         reason = str(result.get("why") or "")
+        if reason in ("已暂停", "编队已暂停", "编队任务结束", "编队任务中"):
+            citydb.note_desk_text(f"{label} {reason}")
+            return
         if used >= limit and (defeated(reason) or cards_spent(reason) or "出不了首都" in reason):
             citydb.note_desk_text(f"{label} 恢复卡已到上限，{_cap_text(used, limit)}")
             return
@@ -155,6 +165,10 @@ def run_clear(rec, sock, config, beater, city, uid="", again=False) -> None:
                 citydb.note_desk_text(f"{label} 补完士气或行动力后继续进攻，已打完")
             return
         citydb.note_desk_text(f"{label} 被打回首都，补士气或行动力后继续")
+        held = citydb.fight_hold()
+        if held:
+            citydb.note_desk_text(f"{label} {held}")
+            return
         fight_config = with_cards(config, limit)
         blocked = recover(rec, sock, fight_config, bag)
         used = int(bag.get("used") or used)
@@ -187,6 +201,10 @@ def run_attack(rec, sock, config, beater, city, country_war) -> None:
     out = {}
     while rounds < max_rounds:
         rounds += 1
+        held = citydb.fight_hold()
+        if held:
+            citydb.note_desk_text(f"攻打 {label} {held}")
+            return
         left = max(0, limit - used)
         if left <= 0 and used > 0:
             citydb.note_desk_text(f"攻打 {label} 恢复卡已到上限，{_cap_text(used, limit)}")
@@ -220,6 +238,10 @@ def run_attack(rec, sock, config, beater, city, country_war) -> None:
                     f"朝 {label} 走了，停在 {_label(landed)}。这一次最多走进 {desk._ATTACK_STEPS} 座城")
             return
         citydb.note_desk_text(f"攻打 {label} 被打回首都，补士气或行动力后继续")
+        held = citydb.fight_hold()
+        if held:
+            citydb.note_desk_text(f"攻打 {label} {held}")
+            return
         blocked = recover(rec, sock, with_cards(config, limit), bag)
         used = max(used, int(bag.get("used") or 0))
         if blocked:
