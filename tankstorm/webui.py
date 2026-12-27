@@ -975,7 +975,13 @@ def _handler(config: dict):
                     _json(self, 403, {"error": "这个号不能用国战组队"})
                     return
                 from . import desk
-                _json(self, 200, desk.own_strategy(user["id"]))
+                q = parse_qs(urlparse(self.path).query)
+                payload, why = desk.read_strategy(
+                    user["id"], (q.get("user_id") or [""])[0])
+                if why:
+                    _json(self, 403, {"error": why})
+                    return
+                _json(self, 200, payload)
                 return
             if path == "/api/admin/qq-log":
                 user = self._user()
@@ -1527,7 +1533,10 @@ def _handler(config: dict):
                     why = desk.save_strategy(user["id"], data)
                     if why:
                         raise ValueError(why)
-                    _json(self, 200, {"ok": True, "strategy": desk.own_strategy(user["id"])})
+                    payload, why = desk.read_strategy(user["id"], data.get("user_id"))
+                    if why:
+                        raise ValueError(why)
+                    _json(self, 200, {"ok": True, "strategy": payload})
                 elif path == "/api/attacks/cancel":
                     try:
                         order_id = int(str(data.get("id", "")).strip())

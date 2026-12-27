@@ -142,6 +142,7 @@ onUnmounted(() => {
     />
     <SquadStrategy
       v-if="squad && squad.state === 'in'"
+      :squad="squad"
       :show-err="showErr"
     />
     <section v-if="squad && squad.state === 'in'" class="desk-hits" aria-label="攻打状态">

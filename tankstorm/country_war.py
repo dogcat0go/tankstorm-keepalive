@@ -3266,7 +3266,7 @@ def _clear_sent_home(sock, rec, loc, my) -> str:
     return ""
 
 
-def _halt_for_home(sock, rec, config, loc, my, uid, allow_leave=False) -> str:
+def _halt_for_home(sock, rec, config, loc, my, uid, allow_leave=False, cards=None) -> str:
     """清城途中被打回首都就停。人一开始就在首都时，补士气再出城，和 --move 一样。
 
     打某个人时仍按原来的方式补士气再出城。
@@ -3276,7 +3276,7 @@ def _halt_for_home(sock, rec, config, loc, my, uid, allow_leave=False) -> str:
         if home:
             log.info("[移动] %s", home)
             return home
-    return _ready_to_leave(sock, rec, config, loc, my)
+    return _ready_to_leave(sock, rec, config, loc, my, cards)
 
 
 def guard_low_morale(sock, rec, config) -> None:
@@ -3401,12 +3401,12 @@ def _fill_morale(sock, rec, power, morale):
     return morale
 
 
-def _ready_to_leave(sock, rec, config, loc, my) -> str:
+def _ready_to_leave(sock, rec, config, loc, my, cards=None) -> str:
     """从首都出发。行动力大于 70 就先用行动力把士气补满，再走原来的移动或攻打。
 
     只在这一步补。人已经离开首都（包括走出与首都相邻的城）时直接返回，
     后面的敌方仍按原来的方式打。士气低于 100、行动力又不够补时，
-    仍用一张国战恢复卡才能出城。
+    按现有选卡规则开一张恢复卡才能出城。40003 和 40004 都算进上限。
     """
     try:
         loc = int(loc or 0)
@@ -3421,20 +3421,41 @@ def _ready_to_leave(sock, rec, config, loc, my) -> str:
         filled = _fill_morale(sock, rec, power, morale)
         if isinstance(filled, int) and not isinstance(filled, bool):
             morale = filled
+        power, here, _, panel = _panel(sock, rec, my)
+        if isinstance(here, int) and not isinstance(here, bool) and here > 0:
+            spot = here
+        morale = _read_path(panel, F_MORALE) if isinstance(panel, dict) else morale
     if not _is_capital(spot):
         return ""
-    if not isinstance(morale, int) or isinstance(morale, bool) or morale >= 100:
+    need_morale = isinstance(morale, int) and not isinstance(morale, bool) and morale < 100
+    need_power = isinstance(power, int) and not isinstance(power, bool) and power <= 0
+    if not need_morale and not need_power:
         return ""
-    item = int((config.get("国战") or {}).get("国战恢复卡物品ID") or CARD_ITEM_ID)
-    sent, msg = _use_recovery_card(sock, rec, item)
-    log.info("[移动] 人在首都，士气 %s < 100，出不去，%s", morale, msg)
+    conf = (config.get("国战") or {})
+    item = int(conf.get("国战恢复卡物品ID") or CARD_ITEM_ID)
+    limit = max(0, int(conf.get("单次最多用几张恢复卡", 100)))
+    box = cards if isinstance(cards, dict) else None
+    used = int((box or {}).get("used") or 0)
+    if used >= limit:
+        why = f"士气 {morale}，行动力 {power}，出不了首都；本次已用 {used}/{limit} 张恢复卡"
+        log.info("[移动] %s", why)
+        return why
+    sent, msg = _use_ap_card(sock, rec, morale, country_item=item)
+    log.info("[移动] 人在首都，士气 %s，行动力 %s，%s（%d/%d）",
+             morale, power, msg, used + (1 if sent else 0), limit)
     if not sent:
-        return f"士气 {morale} 低于 100，出不了首都；{msg}"
+        if need_morale:
+            return f"士气 {morale} 低于 100，出不了首都；{msg}"
+        return f"行动力 {power}，出不了首都；{msg}"
+    if box is not None:
+        box["used"] = used + 1
     _nap(2.0)
-    _, _, _, panel = _panel(sock, rec, my)
+    power, _, _, panel = _panel(sock, rec, my)
     morale = _read_path(panel, F_MORALE) if isinstance(panel, dict) else None
     if isinstance(morale, int) and not isinstance(morale, bool) and morale < 100:
         return f"用了恢复卡，士气仍是 {morale}，出不了首都"
+    if isinstance(power, int) and not isinstance(power, bool) and power <= 0:
+        return f"用了恢复卡，行动力仍是 {power}，出不了首都"
     return ""
 
 
@@ -3560,7 +3581,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
         move_cards = {"used": 0}
     conf = config.get("国战") or {}
     my = int(conf.get("自己国家ID") or 0) or _daily.read_my_country(rec)
-    out = {"停止原因": "", "走到": 0, "移动": 0, "目标": target, "击退": 0, "步数": 0}
+    out = {"停止原因": "", "走到": 0, "移动": 0, "目标": target, "击退": 0, "步数": 0, "用卡": 0}
     if not my:
         out["停止原因"] = "读不到自己的国家ID"
         return out
@@ -3669,7 +3690,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
         if far_i:
             blocked = _halt_for_home(
                 sock, rec, config, out["走到"], my, uid,
-                allow_leave=_still_at_start_capital())
+                allow_leave=_still_at_start_capital(), cards=move_cards)
             if blocked:
                 out["停止原因"] = blocked
                 return out
@@ -3732,7 +3753,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
                 break
             blocked = _halt_for_home(
                 sock, rec, config, out["走到"], my, uid,
-                allow_leave=_still_at_start_capital())
+                allow_leave=_still_at_start_capital(), cards=move_cards)
             if blocked:
                 out["停止原因"] = blocked
                 break
@@ -3764,6 +3785,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
                 fought = farm_city(rec, sock, config, city, sweep=True,
                                    country=my, beat=beat, pass_block=True,
                                    tally=tally)
+                out["用卡"] = int(out.get("用卡") or 0) + int(fought.get("用卡") or 0)
                 reason = fought.get("停止原因") or ""
                 if any(k in reason for k in ("行动力", "遣返", "不相邻", "恢复卡", "位置变了", "已暂停", "已定时关闭", "被别人打败", "已手动关停", "没打过")):
                     out["停止原因"] = reason
@@ -3810,6 +3832,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
                              city, name, cnt, owner)
                     fought = farm_city(rec, sock, config, city, sweep=True,
                                        country=my, beat=beat, pass_block=True, tally=tally)
+                    out["用卡"] = int(out.get("用卡") or 0) + int(fought.get("用卡") or 0)
                     reason = fought.get("停止原因") or ""
                     if any(k in reason for k in ("行动力", "遣返", "不相邻", "恢复卡", "位置变了", "已暂停", "已定时关闭", "被别人打败", "已手动关停", "没打过")):
                         out["停止原因"] = reason
@@ -3839,6 +3862,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
                     log.info("[移动] %s %s %s，改为先打", city, name, why)
                     fought = farm_city(rec, sock, config, city, sweep=True,
                                        country=my, beat=beat, pass_block=True, tally=tally)
+                    out["用卡"] = int(out.get("用卡") or 0) + int(fought.get("用卡") or 0)
                     reason = fought.get("停止原因") or ""
                     if any(k in reason for k in ("行动力", "遣返", "不相邻", "恢复卡", "位置变了", "已暂停", "已定时关闭", "被别人打败", "已手动关停", "没打过")):
                         out["停止原因"] = reason
@@ -3859,6 +3883,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
                     log.info("[移动] %s %s 占领被拒 ret=30，先尝试攻打", city, name)
                     fought = farm_city(rec, sock, config, city, sweep=True,
                                        country=my, beat=beat, pass_block=True, tally=tally)
+                    out["用卡"] = int(out.get("用卡") or 0) + int(fought.get("用卡") or 0)
                     reason = fought.get("停止原因") or ""
                     log.info("[移动] %s %s 攻打结束：%s，成功 %d，失败 %d",
                              city, name, reason, fought.get("成功") or 0,
@@ -3900,6 +3925,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
                              city, name, cnt)
                     fought = farm_city(rec, sock, config, city, sweep=True,
                                        country=my, beat=beat, tally=tally)
+                    out["用卡"] = int(out.get("用卡") or 0) + int(fought.get("用卡") or 0)
                     reason = fought.get("停止原因") or ""
                     if any(k in reason for k in ("行动力", "遣返", "不相邻", "恢复卡", "位置变了", "已暂停", "已定时关闭", "被别人打败", "已手动关停", "没打过")):
                         out["停止原因"] = reason
@@ -3990,6 +4016,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
             hitp = attack_player(
                 rec, sock, config, uid, city_id=int(target), sweep=True,
                 beat=beat, until_down=True, page=page)
+            out["用卡"] = int(out.get("用卡") or 0) + int(hitp.get("用卡") or 0)
             out["攻击"] = hitp.get("成功") or 0
             loc = hitp.get("当前城市")
             try:
@@ -4024,6 +4051,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
                                pages=(int(start), int(end)),
                                priority=plan.get("priority") or {},
                                prefer=plan.get("prefer") or {})
+            out["用卡"] = int(out.get("用卡") or 0) + int(fought.get("用卡") or 0)
             hit = fought.get("成功") or 0
             reason = fought.get("停止原因") or ""
             out["没打过"] = int(fought.get("失败") or 0) + int(fought.get("跳过") or 0)
@@ -4075,6 +4103,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
             log.info("[移动] 目标 %s %s 还有 %d 人", target, tname, left)
             fought = farm_city(rec, sock, config, target, sweep=True,
                                country=my, beat=beat, tally=tally)
+            out["用卡"] = int(out.get("用卡") or 0) + int(fought.get("用卡") or 0)
             hit += fought.get("成功") or 0
             left_behind += int(fought.get("失败") or 0) + int(fought.get("跳过") or 0)
             reason = fought.get("停止原因") or ""
@@ -4099,4 +4128,5 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
         out["没打过"] = left_behind
         return out
     finally:
+        out["用卡"] = int(out.get("用卡") or 0) + int((move_cards or {}).get("used") or 0)
         restore_beat()

@@ -2290,6 +2290,7 @@ def _fight_locked(rec, sock, config, beater, job, from_chain=False) -> dict:
                 "id": job["id"], "status": status, "why": why, "here": here,
                 "done": status == "done", "failed": status == "failed",
                 "stop": _lock_no_chain(why, status), "parked": False,
+                "cards": int((out or {}).get("用卡") or 0),
             }
             if from_chain:
                 citydb.finish_attack_order(

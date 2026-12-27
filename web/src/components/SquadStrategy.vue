@@ -1,11 +1,12 @@
 <script setup>
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 
 const STRATEGY_MORALE = 500;
 const HOPS_MIN = 1;
 const HOPS_MAX = 2;
 
 const props = defineProps({
+  squad: { type: Object, default: null },
   showErr: { type: Function, default: null },
 });
 
@@ -17,6 +18,15 @@ const retreat = ref(false);
 const retreatHops = ref(String(HOPS_MIN));
 const note = ref("");
 const busy = ref(false);
+const whoId = ref(0);
+
+const lead = computed(() => !!(props.squad && props.squad.self));
+const members = computed(() => ((props.squad && props.squad.roster) || [])
+  .filter((m) => m.state === "in"));
+const whoName = computed(() => {
+  const row = members.value.find((m) => Number(m.id || m.user_id) === Number(whoId.value));
+  return (row && row.username) || "";
+});
 
 function apply(data) {
   prioOfficer.value = !!data.prio_officer;
@@ -28,8 +38,13 @@ function apply(data) {
   retreatHops.value = String(hops < HOPS_MIN || hops > HOPS_MAX ? HOPS_MIN : hops);
 }
 
+function strategyUrl() {
+  const id = Number(whoId.value) || 0;
+  return id ? `/api/desk/strategy?user_id=${id}` : "/api/desk/strategy";
+}
+
 async function load() {
-  const r = await fetch("/api/desk/strategy", { credentials: "same-origin" });
+  const r = await fetch(strategyUrl(), { credentials: "same-origin" });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || "请求失败");
   apply(data);
@@ -48,6 +63,7 @@ async function save(preset) {
       retreat: retreat.value,
       retreat_hops: retreatHops.value,
     };
+    if (whoId.value) body.user_id = Number(whoId.value);
     const r = await fetch("/api/desk/strategy", {
       method: "POST",
       credentials: "same-origin",
@@ -75,6 +91,17 @@ function pickRetreat() {
   moraleSupply.value = false;
 }
 
+function pickWho(id) {
+  whoId.value = Number(id) || 0;
+  note.value = "";
+  load().catch((e) => { if (props.showErr) props.showErr(e.message); });
+}
+
+watch(() => props.squad && props.squad.team_id, () => {
+  whoId.value = 0;
+  load().catch((e) => { if (props.showErr) props.showErr(e.message); });
+});
+
 onMounted(() => {
   load().catch((e) => { if (props.showErr) props.showErr(e.message); });
 });
@@ -84,8 +111,18 @@ onMounted(() => {
   <section class="desk-hits squad-strategy" aria-label="攻打策略">
     <div class="squad-head">
       <h3 class="squad-title">攻打策略</h3>
-      <p class="muted squad-meta">只改这个号自己的。官员就是卫队，判定仍看官职大于 0。VIP 不是卫队。</p>
+      <p class="muted squad-meta">每个号一份。指挥者可以给成员配，成员也可以配自己的。官员就是卫队，判定仍看官职大于 0。VIP 不是卫队。</p>
     </div>
+    <form v-if="lead && members.length" class="lock-row" @submit.prevent>
+      <span class="switch">成员</span>
+      <label class="choice">
+        <input type="radio" :checked="!whoId" @change="pickWho(0)" />自己
+      </label>
+      <label v-for="m in members.filter((row) => !row.organizer)" :key="m.id || m.user_id" class="choice">
+        <input type="radio" :checked="Number(whoId) === Number(m.id || m.user_id)" @change="pickWho(m.id || m.user_id)" />{{ m.username }}
+      </label>
+    </form>
+    <p v-if="lead && whoName" class="muted">正在改 {{ whoName }} 的策略。</p>
     <form class="lock-row" @submit.prevent="save()">
       <span class="switch">优先类型</span>
       <label class="choice"><input type="checkbox" v-model="prioOfficer" />卫队</label>
@@ -109,7 +146,7 @@ onMounted(() => {
         </select>
       </label>
     </form>
-    <p class="muted">士气低于 {{ STRATEGY_MORALE }} 时，补士气就开原来的恢复卡。选撤退就退 1 到 2 座城。两种只走一种。</p>
+    <p class="muted">士气低于 {{ STRATEGY_MORALE }} 时，补士气就开原来的恢复卡。选撤退就退 1 到 2 座城。两种只走一种。被打回首都后仍按这个号自己的策略补士气或行动力，再继续进攻，恢复卡用到这个号配置的上限就停。</p>
     <p>
       <button type="button" :disabled="busy" @click="save()">保存</button>
       <span v-if="note" class="muted">{{ note }}</span>
