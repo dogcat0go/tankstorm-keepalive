@@ -1806,7 +1806,7 @@ def _lock_no_chain(why: str, status: str) -> bool:
     if _lock_no_retreat(why, status):
         return True
     text = str(why or "")
-    if text in ("已暂停", "已定时关闭", "编队任务中", "编队已暂停"):
+    if text in ("已暂停", "已定时关闭", "编队任务中", "编队已暂停", "编队任务结束"):
         return True
     if "连接中断" in text or "攻打中断" in text:
         return True
@@ -1902,6 +1902,8 @@ def _order_result(job, out) -> tuple:
     reason = str((out or {}).get("停止原因") or "")
     auto = bool((job or {}).get("auto"))
     attacked = bool((out or {}).get("攻击")) if uid else (out or {}).get("攻击") is not None
+    if reason == "编队任务结束":
+        return "finish", "ended", reason
     if reason in ("已暂停", "已定时关闭", "编队任务中", "编队已暂停"):
         return "defer", "", reason
     if reason == "已手动关停":
@@ -2003,6 +2005,10 @@ def _fight_modo(rec, sock, config, beater, job) -> None:
                  int(out.get("补兵") or 0))
         if why:
             log.info("订单 %s 结束原因：%s", job["id"], why)
+        if why == "编队任务结束":
+            citydb.finish_attack_order(job["id"], "ended", why, beats=beats)
+            log.info("订单 %s %s，不再打", job["id"], why)
+            return
         if why in ("已暂停", "已定时关闭", "编队任务中", "编队已暂停"):
             citydb.defer_attack_order(job["id"])
             log.info("订单 %s %s，放回排队", job["id"], why)

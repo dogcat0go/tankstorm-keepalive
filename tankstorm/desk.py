@@ -786,6 +786,10 @@ def run_command(rec, sock, config, beater, op: str, city: int, page: int = 0, ui
         page = 0
     citydb.note_desk_driving(True)
     try:
+        held = citydb.fight_hold()
+        if held:
+            citydb.note_desk_text(held)
+            return
         if op == "move":
             _run_move(rec, sock, config, beater, city, country_war)
         elif op == "morale":

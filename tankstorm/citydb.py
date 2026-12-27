@@ -5347,19 +5347,30 @@ def squad_holds(user_id: int = 0) -> bool:
 def note_desk_driving(on: bool) -> None:
     """这条线程正在做编队指令。这段时间个人任务的停手不要打断它。"""
     _attack_local.desk_cmd = bool(on)
+    if not on:
+        _attack_local.desk_from_run = False
 
 
 def desk_driving() -> bool:
     return bool(getattr(_attack_local, "desk_cmd", False))
 
 
+def desk_from_run() -> bool:
+    """这一条编队指令是任务进行中接下来的。"""
+    return bool(getattr(_attack_local, "desk_from_run", False))
+
+
 def fight_hold() -> str:
-    """个人任务该停时的原因。编队指令自己在做时，只在编队暂停时停。"""
+    """该停手时的原因。编队指令自己在做时，暂停或结束后也要停。"""
     if attack_paused():
         return "已暂停"
     seat = squad_seat()
     if desk_driving():
-        return "编队已暂停" if seat == "pause" else ""
+        if seat == "pause":
+            return "编队已暂停"
+        if desk_from_run() and seat != "run":
+            return "编队任务结束"
+        return ""
     if seat in ("run", "pause"):
         return "编队任务中"
     return ""
@@ -5375,6 +5386,10 @@ def _desk_run_name(user_id: int) -> str:
 
 def _desk_preempt_name(user_id: int) -> str:
     return _mark_name("desk_preempt", user_id)
+
+
+def _desk_from_run_name(user_id: int) -> str:
+    return _mark_name("desk_from_run", user_id)
 
 
 def desk_order_source(user_id: int = 0) -> str:
@@ -5489,6 +5504,10 @@ def request_desk(user_id: int, op: str, city_id=0, page=0, uid="", source="lead"
         mark = f"{op}:{cid}"
     _upsert_signal(_mark_name("desk", user_id), mark)
     _upsert_signal(_desk_src_name(user_id), source)
+    if squad_seat(user_id) == "run":
+        _upsert_signal(_desk_from_run_name(user_id), "run")
+    else:
+        _delete_signal(_desk_from_run_name(user_id))
     if again and op == "attack" and uid:
         _upsert_signal(_mark_name("deskagain", user_id), uid)
     else:
@@ -5505,6 +5524,7 @@ def clear_desk(user_id: int) -> None:
         _delete_signal(_mark_name("desk", user_id))
         _delete_signal(_desk_src_name(user_id))
         _delete_signal(_mark_name("deskagain", user_id))
+        _delete_signal(_desk_from_run_name(user_id))
 
 
 def desk_pending(user_id: int = 0) -> tuple:
@@ -5528,11 +5548,16 @@ def take_desk() -> tuple:
         return "", 0, 0, ""
     src = desk_order_source(user_id) or "lead"
     again = _signal_value(_mark_name("deskagain", user_id)).strip()
+    from_run = _signal_value(_desk_from_run_name(user_id)).strip() == "run"
+    if not from_run:
+        from_run = squad_seat(user_id) == "run"
     _delete_signal(_mark_name("desk", user_id))
     _delete_signal(_desk_src_name(user_id))
     _delete_signal(_mark_name("deskagain", user_id))
+    _delete_signal(_desk_from_run_name(user_id))
     _upsert_signal(_desk_run_name(user_id), src)
     _attack_local.desk_again = again if again and again == uid else ""
+    _attack_local.desk_from_run = from_run
     return op, cid, page, uid
 
 
@@ -5566,6 +5591,8 @@ def restore_desk(op: str, city_id: int, page: int = 0, uid: str = "") -> None:
     else:
         mark = f"{op}:{cid}"
     _upsert_signal(_mark_name("desk", user_id), mark)
+    if desk_from_run() or squad_seat(user_id) == "run":
+        _upsert_signal(_desk_from_run_name(user_id), "run")
     again = desk_again_uid()
     if again and again == uid:
         _upsert_signal(_mark_name("deskagain", user_id), again)
