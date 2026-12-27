@@ -14,6 +14,7 @@ const props = defineProps({
   answer: { type: Function, default: null },
   createSquad: { type: Function, default: null },
   dropSquad: { type: Function, default: null },
+  handoffSquad: { type: Function, default: null },
   showErr: { type: Function, default: null },
   err: { type: String, default: "" },
   errAt: { type: String, default: "" },
@@ -130,6 +131,7 @@ onUnmounted(() => {
       :answer="answer"
       :create-squad="createSquad"
       :drop-squad="dropSquad"
+      :handoff-squad="handoffSquad"
       :setup="setup"
       :show-err="showErr"
     />

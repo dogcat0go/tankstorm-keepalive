@@ -1178,6 +1178,10 @@ def _handler(config: dict):
                     citydb.remove_watch(user["id"], city_id, uid)
                     _json(self, 200, {"ok": True})
                 elif path == "/api/attacks":
+                    from . import desk
+                    busy = desk.squad_busy_text(user["id"])
+                    if busy:
+                        raise ValueError(busy)
                     if not citydb.attack_tier(user.get("tier") or ""):
                         _json(self, 403, {"error": "远程扫码攻打需要中级或高级订阅"})
                         return
@@ -1314,6 +1318,10 @@ def _handler(config: dict):
                         raise ValueError(why)
                     _json(self, 200, {"ok": True, "drop_items": ids})
                 elif path == "/api/base":
+                    from . import desk
+                    busy = desk.squad_busy_text(user["id"])
+                    if busy:
+                        raise ValueError(busy)
                     if citydb.account_expired(user.get("expires_at") or ""):
                         raise ValueError("账号已过期")
                     if not citydb.base_tier(user.get("tier") or ""):
@@ -1339,6 +1347,10 @@ def _handler(config: dict):
                     login = kick_attack_login(config, user["id"])
                     _json(self, 200, {"ok": True, "login": login})
                 elif path == "/api/daily":
+                    from . import desk
+                    busy = desk.squad_busy_text(user["id"])
+                    if busy:
+                        raise ValueError(busy)
                     if citydb.account_expired(user.get("expires_at") or ""):
                         raise ValueError("账号已过期")
                     if str(data.get("kind") or "") in (
@@ -1356,6 +1368,10 @@ def _handler(config: dict):
                     login = kick_attack_login(config, user["id"])
                     _json(self, 200, {"ok": True, "login": login})
                 elif path == "/api/modo":
+                    from . import desk
+                    busy = desk.squad_busy_text(user["id"])
+                    if busy:
+                        raise ValueError(busy)
                     if citydb.account_expired(user.get("expires_at") or ""):
                         raise ValueError("账号已过期")
                     why = citydb.add_modo_order(user["id"], data.get("cards"))
@@ -1379,6 +1395,14 @@ def _handler(config: dict):
                     if not citydb.can_squad(user):
                         raise ValueError("这个号不能用国战组队")
                     why = desk.drop_own(user["id"])
+                    if why:
+                        raise ValueError(why)
+                    _json(self, 200, {"ok": True, "command": desk.command_of(user["id"])})
+                elif path == "/api/desk/handoff":
+                    from . import desk
+                    if not citydb.can_squad(user):
+                        raise ValueError("这个号不能用国战组队")
+                    why = desk.handoff_own(user["id"], data.get("user_id"))
                     if why:
                         raise ValueError(why)
                     _json(self, 200, {"ok": True, "command": desk.command_of(user["id"])})
@@ -2235,6 +2259,8 @@ def _wake_attack_orders(config) -> None:
     while not gap.wait(5):
         try:
             citydb.shelve_due_accounts()
+            from . import desk
+            desk.end_idle_teams()
             task_switches = ((config or {}).get("每日任务") or {}).get("任务")
             citydb.enqueue_due_daily_jobs(task_switches)
             citydb.enqueue_due_friday_guild_camp(task_switches)

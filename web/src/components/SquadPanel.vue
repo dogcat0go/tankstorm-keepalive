@@ -13,6 +13,7 @@ const props = defineProps({
   answer: { type: Function, default: null },
   createSquad: { type: Function, default: null },
   dropSquad: { type: Function, default: null },
+  handoffSquad: { type: Function, default: null },
   setup: { type: Object, default: null },
   showErr: { type: Function, default: null },
 });
@@ -55,6 +56,13 @@ function sendInvite() {
 function kick(member) {
   if (!props.kickMember) return;
   run(() => props.kickMember(member));
+}
+
+function handoff(member) {
+  if (!props.handoffSquad) return;
+  const name = (member && member.username) || "这个成员";
+  if (!window.confirm(`把指挥权交给 ${name}？你将变成队员。`)) return;
+  run(() => props.handoffSquad(member));
 }
 
 function reply(on) {
@@ -146,7 +154,10 @@ function drop() {
         <span class="muted">{{ m.organizer ? "指挥者 · " : "" }}{{ m.status }} · {{ m.presence || (m.online ? "在线" : "离线") }}</span>
         <span v-if="lead || squad.self || squad.state === 'in'" class="muted">{{ m.here || "城市未知" }}</span>
         <span v-if="lead || squad.self || squad.state === 'in'" class="muted">恢复卡 {{ m.cards ?? 0 }}</span>
-        <button v-if="lead && !m.organizer && m.state !== 'out'" type="button" class="ghost" :disabled="busy" @click="kick(m)">踢出</button>
+        <span v-if="lead && !m.organizer && m.state !== 'out'" class="squad-member-actions">
+          <button v-if="handoffSquad && m.state === 'in'" type="button" class="ghost" :disabled="busy" @click="handoff(m)">移交</button>
+          <button type="button" class="ghost" :disabled="busy" @click="kick(m)">踢出</button>
+        </span>
       </div>
     </div>
   </section>

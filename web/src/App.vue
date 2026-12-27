@@ -1203,6 +1203,17 @@ async function dropSquad() {
   }
 }
 
+async function handoffSquad(member) {
+  if (!member || !member.user_id) return;
+  commandBusy.value = true;
+  try {
+    const data = await api("/api/desk/handoff", { user_id: member.user_id });
+    command.value = data.command && data.command.team_id ? data.command : null;
+  } finally {
+    commandBusy.value = false;
+  }
+}
+
 let qrWait = 0;
 function reloadQr() {
   if (!qrSrc.value || qrWait >= 12) return;
@@ -2131,6 +2142,7 @@ onUnmounted(() => {
         :answer="saveCommandAccept"
         :create-squad="createSquad"
         :drop-squad="dropSquad"
+        :handoff-squad="handoffSquad"
         :show-err="showErr"
         :err="err"
         :err-at="errAt"
