@@ -679,7 +679,7 @@ function hitPerson(p, together) {
     return;
   }
   const who = p.name || p.uid;
-  const lead = task === "run" ? "" : "指挥编队还没开启。开启并";
+  const lead = together && task !== "run" ? "指挥编队还没开启。开启并" : "";
   const how = together ? "编队里还在的人一起进攻" : "用当前登录的这个号自己打";
   if (!window.confirm(`${lead}${how} ${who}？`)) return;
   const body = {
@@ -689,7 +689,7 @@ function hitPerson(p, together) {
     uid: String(p.uid),
     solo: !together,
   };
-  if (task !== "run") {
+  if (together && task !== "run") {
     setTask("run").then(() => {
       if (err.value || !team.value || team.value.task !== "run") return;
       send("command", body);
