@@ -712,6 +712,11 @@ def connect(readonly=False, timeout=15):
                 setup.execute(
                     "ALTER TABLE war_team ADD COLUMN task TEXT NOT NULL DEFAULT 'idle'")
                 setup.commit()
+                tcols.add("task")
+            if tcols and "last_op_at" not in tcols:
+                setup.execute(
+                    "ALTER TABLE war_team ADD COLUMN last_op_at TEXT NOT NULL DEFAULT ''")
+                setup.commit()
             _fix_region_face(setup)
             _forget_page_names(setup)
             _ensure_attack_qq_map(setup)

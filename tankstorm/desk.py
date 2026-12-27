@@ -17,6 +17,7 @@
 
 import math
 import time
+from datetime import datetime, timezone
 
 from . import citydb
 
@@ -32,6 +33,9 @@ _TEAM_NAME = "国战编队"
 _STRATEGY_MORALE = 500
 _STRATEGY_HOPS_MIN = 1
 _STRATEGY_HOPS_MAX = 2
+_IDLE_END_MINUTES = 10
+_IDLE_END_SEC = _IDLE_END_MINUTES * 60
+_SQUAD_BUSY = "当前国战组队，正在进行"
 # 同一组里的区服可以互相邀请。组外的区号只和自己相同的区号一组。
 _REGION_GROUPS = (
     (1, 1),
@@ -386,6 +390,7 @@ def rename_team(team_id, name) -> str:
         conn.commit()
     finally:
         conn.close()
+    touch_team_op(team_id)
     return ""
 
 
@@ -429,7 +434,10 @@ def invite(team_id, username) -> str:
         conn.close()
     if not row:
         return "没有这个账号"
-    return _invite_id(team_id, int(row[0]))
+    why = _invite_id(team_id, int(row[0]))
+    if not why:
+        touch_team_op(team_id)
+    return why
 
 
 def kick(team_id, user_id) -> str:
@@ -470,6 +478,7 @@ def kick(team_id, user_id) -> str:
     citydb.clear_desk(user_id)
     citydb.clear_team_hits(team_id)
     citydb.note_desk_text(f"已被请出编队「{title}」", user_id)
+    touch_team_op(team_id)
     return ""
 
 
@@ -632,6 +641,7 @@ def order(team_id, op, city_id, user_ids=None, page=0, uid="", actor_id=0, solo=
             lines.append(f"{name}：{why}")
         else:
             lines.append(f"{name}：已排队，{_OPS[op]}" + (f" {uid}" if uid else ""))
+    touch_team_op(team_id)
     if solo and actor_id not in seen_ids:
         why = citydb.request_desk(actor_id, op, city_id, page, uid, "lead")
         name = citydb.username_of(actor_id) or str(actor_id)
@@ -1190,7 +1200,10 @@ def member_act(user_id, op, city_id, page=0, uid="", solo=False) -> str:
         owner = int((citydb.city_map().get(city_id) or {}).get("owner") or 0)
         if owner == int(team["country_id"]):
             return "这是己方城市"
-    return citydb.request_desk(user_id, op, city_id, page, uid, "self")
+    why = citydb.request_desk(user_id, op, city_id, page, uid, "self")
+    if not why:
+        touch_team_op(int(row[0]))
+    return why
 
 
 def _teams() -> list:
@@ -1236,8 +1249,68 @@ def _active_row(user_id):
         conn.close()
 
 
+def touch_team_op(team_id) -> None:
+    """编队有操作时刷新空闲计时。"""
+    try:
+        team_id = int(team_id)
+    except (TypeError, ValueError):
+        return
+    if team_id <= 0:
+        return
+    conn = citydb.connect()
+    try:
+        conn.execute(
+            "UPDATE war_team SET last_op_at=? WHERE id=?",
+            (citydb.now_ts(), team_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def touch_user_op(user_id) -> None:
+    row = _active_row(user_id)
+    if row and row[5] == "in":
+        touch_team_op(row[0])
+
+
+def squad_busy_text(user_id) -> str:
+    """这个号被进行中或暂停的国战组队占着时，给手动任务看的提示。"""
+    return _SQUAD_BUSY if citydb.squad_holds(user_id) else ""
+
+
+def end_idle_teams() -> None:
+    """任务进行中且超过空闲分钟没有操作，自动结束任务。队员还在。"""
+    conn = citydb.connect(readonly=True)
+    try:
+        rows = conn.execute(
+            "SELECT id, IFNULL(last_op_at,'') FROM war_team WHERE IFNULL(task,'idle')='run'"
+        ).fetchall()
+    finally:
+        conn.close()
+    now = time.time()
+    for team_id, last_op in rows:
+        stamp = str(last_op or "").strip()
+        if not stamp:
+            touch_team_op(team_id)
+            continue
+        try:
+            then = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            touch_team_op(team_id)
+            continue
+        if now - then >= _IDLE_END_SEC:
+            set_task(team_id, "idle")
+            for who in _member_rows(team_id):
+                if who["state"] == "in":
+                    citydb.note_desk_text(
+                        f"编队任务超过 {_IDLE_END_MINUTES} 分钟没有操作，已自动结束",
+                        who["id"])
+
+
 def command_of(user_id) -> dict:
     """这个号还在的编队或邀请。已经退出则空。"""
+    end_idle_teams()
     try:
         user_id = int(user_id)
     except (TypeError, ValueError):
@@ -1309,6 +1382,42 @@ def drop_own(user_id) -> str:
     return drop_team(team_id)
 
 
+def handoff_own(user_id, member_id) -> str:
+    """指挥者把指挥权交给同一编队里已加入的成员。成功返回空字符串。"""
+    team_id = _led_by(user_id)
+    if not team_id:
+        return "你不是编队的指挥者"
+    try:
+        user_id = int(user_id)
+        member_id = int(member_id)
+    except (TypeError, ValueError):
+        return "成员不对"
+    if member_id <= 0:
+        return "要选一个已加入的成员"
+    if member_id == user_id:
+        return "不能移交给自己"
+    conn = citydb.connect()
+    try:
+        row = conn.execute(
+            "SELECT IFNULL(status,'wait') FROM war_member WHERE team_id=? AND user_id=?",
+            (team_id, member_id)).fetchone()
+        if not row:
+            return "这个号不在这支编队里"
+        if row[0] != "in":
+            return "只能移交给已加入的成员"
+        conn.execute(
+            "UPDATE war_team SET organizer_id=? WHERE id=?",
+            (member_id, team_id))
+        conn.commit()
+    finally:
+        conn.close()
+    title = (_team_row(team_id) or {}).get("name") or _TEAM_NAME
+    citydb.note_desk_text(f"已把编队「{title}」的指挥权交给对方", user_id)
+    citydb.note_desk_text(f"你现在指挥编队「{title}」", member_id)
+    touch_team_op(team_id)
+    return ""
+
+
 def invite_own(user_id, username) -> str:
     team_id = _led_by(user_id)
     if not team_id:
@@ -1355,7 +1464,9 @@ def set_task(team_id, state) -> str:
             return "编队任务还没开始"
         if state == "pause" and current != "run":
             return "编队任务还没开始"
-        conn.execute("UPDATE war_team SET task=? WHERE id=?", (state, team_id))
+        conn.execute(
+            "UPDATE war_team SET task=?, last_op_at=? WHERE id=?",
+            (state, citydb.now_ts(), team_id))
         conn.commit()
     finally:
         conn.close()
@@ -1466,6 +1577,7 @@ def set_accept(user_id, on) -> str:
         if was_held:
             citydb.mark_attack_resume(user_id)
         citydb.note_desk_text("已退出编队" if was_in else "已拒绝邀请", user_id)
+    touch_team_op(team_id)
     return ""
 
 
@@ -1526,11 +1638,14 @@ def save_strategy(user_id, data) -> str:
         hops = _STRATEGY_HOPS_MIN
     away = _STRATEGY_MORALE if morale_supply else 0
     mode = "hops" if retreat else "off"
-    return citydb.set_clear_plan(
+    why = citydb.set_clear_plan(
         user_id, saved.get("mode"), saved.get("page_from"), saved.get("page_to"),
         saved.get("priority"), saved.get("wait_min"), saved.get("scan_sec"),
         mode, hops, saved.get("retreat_city") or 0, saved.get("retreat_fail"),
         away, prio_vip, prio_officer, officer_only, saved.get("ap_card_line"))
+    if not why:
+        touch_user_op(user_id)
+    return why
 
 
 def _countries() -> list:
