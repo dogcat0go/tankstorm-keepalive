@@ -5,7 +5,7 @@
 # （第 3 版，或你选择的任何更新版本）之条款，再分发和/或修改它。
 # 本程序希望能有用，但不提供任何担保；甚至不含适销性或特定用途适用性的默示担保。
 # 详见随附的 LICENSE 文件，或 <https://www.gnu.org/licenses/>。
-"""管理页的指挥测试：同区同国组队，在地图上点城。
+"""管理页的指挥测试：同一组区服、同国组队，在地图上点城。
 
 城市表没有坐标。位置按已经存下的 CityData 连接来排：
 马奇诺在中心，六座内圈城围着它，再往外是一圈中立城，六个国家贴在外圈。
@@ -29,6 +29,19 @@ _OPS = {
 }
 _ATTACK_STEPS = 8
 _TEAM_NAME = "国战编队"
+_STRATEGY_MORALE = 500
+_STRATEGY_HOPS_MIN = 1
+_STRATEGY_HOPS_MAX = 2
+# 同一组里的区服可以互相邀请。组外的区号只和自己相同的区号一组。
+_REGION_GROUPS = (
+    (1, 1),
+    (2, 3),
+    (4, 18),
+    (19, 27),
+    (28, 32),
+    (33, 33),
+    (34, 36),
+)
 
 
 def layout_cities(graph: dict):
@@ -292,6 +305,26 @@ def _clean_name(raw) -> tuple:
     return text, ""
 
 
+def region_group(region) -> tuple:
+    """区服所在的组。返回 (起始区, 结束区)；没有区号返回空。"""
+    try:
+        face = int(region or 0)
+    except (TypeError, ValueError):
+        return ()
+    if face <= 0:
+        return ()
+    for start, end in _REGION_GROUPS:
+        if start <= face <= end:
+            return (start, end)
+    return (face, face)
+
+
+def same_region_group(left, right) -> bool:
+    """两个区服是否在同一组。"""
+    a, b = region_group(left), region_group(right)
+    return bool(a) and a == b
+
+
 def create_team(organizer_id, country_id, name=_TEAM_NAME) -> str:
     """编一支队伍。名称空着就是国战编队。组织者自己也在队里。成功返回空字符串。"""
     try:
@@ -455,8 +488,8 @@ def _invite_id(team_id, user_id) -> str:
             return "没有这支编队"
         if int(team[2]) == int(user_id):
             return "指挥者不用邀请自己"
-        if who["region"] != int(team[0]):
-            return "不在同一个区"
+        if not same_region_group(who["region"], team[0]):
+            return "不在同一组区服"
         if who["country"] and who["country"] != int(team[1]):
             return f"这个号的国家是{citydb.country_name(who['country']) or who['country']}"
         other = conn.execute(
@@ -592,7 +625,7 @@ def order(team_id, op, city_id, user_ids=None, page=0, uid="", actor_id=0, solo=
             else:
                 lines.append(f"{name}：和{other}共用攻打 QQ，跟着这一条一起做")
             continue
-        why = citydb.request_desk(who["id"], op, city_id, page, uid)
+        why = citydb.request_desk(who["id"], op, city_id, page, uid, "lead")
         if qq:
             seen[qq] = (name, why)
         if why:
@@ -600,7 +633,7 @@ def order(team_id, op, city_id, user_ids=None, page=0, uid="", actor_id=0, solo=
         else:
             lines.append(f"{name}：已排队，{_OPS[op]}" + (f" {uid}" if uid else ""))
     if solo and actor_id not in seen_ids:
-        why = citydb.request_desk(actor_id, op, city_id, page, uid)
+        why = citydb.request_desk(actor_id, op, city_id, page, uid, "lead")
         name = citydb.username_of(actor_id) or str(actor_id)
         if why:
             lines.append(f"{name}：{why}")
@@ -801,6 +834,7 @@ def run_command(rec, sock, config, beater, op: str, city: int, page: int = 0, ui
             _run_clear(rec, sock, config, beater, city)
     finally:
         citydb.note_desk_driving(False)
+        citydb.clear_desk_run()
 
 
 def _lane():
@@ -1050,9 +1084,97 @@ def seats(team_id) -> dict:
     return payload
 
 
+def own_team_id(user_id) -> int:
+    """这个号已加入的编队。还在等待或没入队是 0。"""
+    row = _active_row(user_id)
+    if not row or row[5] != "in":
+        return 0
+    return int(row[0])
+
+
 def own_seats(user_id) -> dict:
-    """指挥者自己的编队。不是指挥者则空。"""
-    return seats(_led_by(user_id))
+    """已加入队员看自己编队的城市和恢复卡。没入队则空。"""
+    return seats(own_team_id(user_id))
+
+
+def own_hits(user_id, page=1, who="", result="", q="") -> dict:
+    """已加入队员看自己编队的现场战报。没入队则空。"""
+    return citydb.list_desk_hits(own_team_id(user_id), page, who, result, q)
+
+
+def own_map(user_id) -> dict:
+    """已加入的人看自己编队的地图。没入队则空。"""
+    team_id = own_team_id(user_id)
+    if not team_id:
+        return {"cities": [], "width": 320, "height": 180, "team": None, "countries": []}
+    graph = citydb.city_map()
+    cities, width, height = layout_cities(graph)
+    team = None
+    for row in _teams():
+        if row["id"] == team_id:
+            team = row
+            break
+    spots = {item["id"]: item for item in seats(team_id).get("roster") or []}
+    if team:
+        for member in team.get("roster") or []:
+            spot = spots.get(member["id"]) or {}
+            if spot.get("here"):
+                member["here"] = spot["here"]
+            if spot.get("here_id"):
+                member["here_id"] = spot["here_id"]
+    return {
+        "cities": cities,
+        "width": width,
+        "height": height,
+        "team": team,
+        "countries": _countries(),
+        "self": int(user_id),
+        "lead": bool(team and int(team.get("organizer_id") or 0) == int(user_id)),
+    }
+
+
+def own_notice(user_id) -> dict:
+    """队员被指挥者抢占时的一次提示。取走就没有了。"""
+    return {"text": citydb.take_desk_preempt(user_id)}
+
+
+def lead_command(user_id, op, city_id, user_ids=None, page=0, uid="", solo=False) -> tuple:
+    """指挥者在自己的组队页下指令。"""
+    team_id = _led_by(user_id)
+    if not team_id:
+        return "你不是编队的指挥者", []
+    return order(team_id, op, city_id, user_ids, page, uid, user_id, solo)
+
+
+def member_act(user_id, op, city_id) -> str:
+    """队员自己移动或单人攻击。低于指挥者。成功返回空字符串。"""
+    op = str(op or "")
+    if op not in ("move", "attack"):
+        return "只能移动或单人攻击"
+    try:
+        user_id = int(user_id)
+        city_id = int(city_id or 0)
+    except (TypeError, ValueError):
+        return "城市不对"
+    row = _active_row(user_id)
+    if not row or row[5] != "in":
+        return "还没加入编队"
+    if int(row[3]) == user_id:
+        return "指挥者请用指挥操作"
+    team = _team_row(int(row[0]))
+    if not team:
+        return "没有这支编队"
+    if team["task"] == "pause":
+        return "编队任务暂停着，先继续"
+    if team["task"] != "run":
+        return "先开始编队任务"
+    if city_id <= 0:
+        return "要选一座城"
+    if op == "attack":
+        owner = int((citydb.city_map().get(city_id) or {}).get("owner") or 0)
+        if owner == int(team["country_id"]):
+            return "这是己方城市"
+    return citydb.request_desk(user_id, op, city_id, 0, "", "self")
 
 
 def _teams() -> list:
@@ -1294,6 +1416,70 @@ def set_accept(user_id, on) -> str:
             citydb.mark_attack_resume(user_id)
         citydb.note_desk_text("已退出编队" if was_in else "已拒绝邀请", user_id)
     return ""
+
+
+def own_strategy(user_id) -> dict:
+    """这个号自己的攻打策略。没开指挥测试也只读自己的。"""
+    saved = citydb.clear_settings(user_id)
+    hops = int(saved.get("retreat_hops") or _STRATEGY_HOPS_MIN)
+    if hops < _STRATEGY_HOPS_MIN or hops > _STRATEGY_HOPS_MAX:
+        hops = _STRATEGY_HOPS_MIN
+    retreat_on = saved.get("retreat_mode") == "hops"
+    morale_on = (not retreat_on) and int(saved.get("away_morale") or 0) > 0
+    return {
+        "prio_officer": bool(saved.get("prio_officer")),
+        "prio_vip": bool(saved.get("prio_vip")),
+        "officer_only": bool(saved.get("officer_only")),
+        "morale_supply": morale_on,
+        "retreat": retreat_on,
+        "retreat_hops": hops,
+        "away_morale": int(saved.get("away_morale") or 0),
+    }
+
+
+def save_strategy(user_id, data) -> str:
+    """保存这个号自己的攻打策略。成功返回空字符串。"""
+    try:
+        user_id = int(user_id)
+    except (TypeError, ValueError):
+        return "没有这个账号"
+    if user_id <= 0:
+        return "没有这个账号"
+    data = data if isinstance(data, dict) else {}
+    saved = citydb.clear_settings(user_id)
+    preset = str(data.get("preset") or "")
+    if preset == "officer_guard":
+        prio_officer, prio_vip, officer_only = True, False, True
+    else:
+        prio_officer = bool(data.get("prio_officer"))
+        prio_vip = bool(data.get("prio_vip"))
+        officer_only = bool(data.get("officer_only"))
+    if preset == "officer_guard":
+        retreat = saved.get("retreat_mode") == "hops"
+        morale_supply = not retreat
+    else:
+        retreat = bool(data.get("retreat"))
+        morale_supply = bool(data.get("morale_supply"))
+    if retreat and morale_supply:
+        return "补士气和撤退只选一种"
+    if not retreat and not morale_supply:
+        morale_supply = True
+    hops = data.get("retreat_hops", saved.get("retreat_hops") or _STRATEGY_HOPS_MIN)
+    try:
+        hops = int(str(hops).strip())
+    except (TypeError, ValueError, AttributeError):
+        return "撤退座数要是 1 到 2"
+    if hops < _STRATEGY_HOPS_MIN or hops > _STRATEGY_HOPS_MAX:
+        if "retreat_hops" in data:
+            return "撤退座数要是 1 到 2"
+        hops = _STRATEGY_HOPS_MIN
+    away = _STRATEGY_MORALE if morale_supply else 0
+    mode = "hops" if retreat else "off"
+    return citydb.set_clear_plan(
+        user_id, saved.get("mode"), saved.get("page_from"), saved.get("page_to"),
+        saved.get("priority"), saved.get("wait_min"), saved.get("scan_sec"),
+        mode, hops, saved.get("retreat_city") or 0, saved.get("retreat_fail"),
+        away, prio_vip, prio_officer, officer_only, saved.get("ap_card_line"))
 
 
 def _countries() -> list:

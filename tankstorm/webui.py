@@ -872,6 +872,55 @@ def _handler(config: dict):
                 from . import desk
                 _json(self, 200, desk.own_seats(user["id"]))
                 return
+            if path == "/api/desk/hits":
+                user = self._user()
+                if not user:
+                    _json(self, 401, {"error": "请先登录"})
+                    return
+                if not user.get("desk_test"):
+                    _json(self, 403, {"error": "这个号没开指挥测试"})
+                    return
+                from . import desk
+                q = parse_qs(urlparse(self.path).query)
+                def _one(key):
+                    return (q.get(key) or [""])[0]
+                _json(self, 200, desk.own_hits(
+                    user["id"], _one("page") or 1, _one("who"),
+                    _one("result"), _one("q")))
+                return
+            if path == "/api/desk/map":
+                user = self._user()
+                if not user:
+                    _json(self, 401, {"error": "请先登录"})
+                    return
+                if not user.get("desk_test"):
+                    _json(self, 403, {"error": "这个号没开指挥测试"})
+                    return
+                from . import desk
+                _json(self, 200, desk.own_map(user["id"]))
+                return
+            if path == "/api/desk/notice":
+                user = self._user()
+                if not user:
+                    _json(self, 401, {"error": "请先登录"})
+                    return
+                if not user.get("desk_test"):
+                    _json(self, 403, {"error": "这个号没开指挥测试"})
+                    return
+                from . import desk
+                _json(self, 200, desk.own_notice(user["id"]))
+                return
+            if path == "/api/desk/strategy":
+                user = self._user()
+                if not user:
+                    _json(self, 401, {"error": "请先登录"})
+                    return
+                if not user.get("desk_test"):
+                    _json(self, 403, {"error": "这个号没开指挥测试"})
+                    return
+                from . import desk
+                _json(self, 200, desk.own_strategy(user["id"]))
+                return
             if path == "/api/admin/qq-log":
                 user = self._user()
                 if not user:
@@ -1346,6 +1395,36 @@ def _handler(config: dict):
                     if why:
                         raise ValueError(why)
                     _json(self, 200, {"ok": True, "command": desk.command_of(user["id"])})
+                elif path == "/api/desk/self":
+                    from . import desk
+                    if not user.get("desk_test"):
+                        raise ValueError("这个号没开指挥测试")
+                    why = desk.member_act(user["id"], data.get("op"), data.get("city_id"))
+                    if why:
+                        raise ValueError(why)
+                    _json(self, 200, {"ok": True, "command": desk.command_of(user["id"])})
+                elif path == "/api/desk/command":
+                    from . import desk
+                    if not user.get("desk_test"):
+                        raise ValueError("这个号没开指挥测试")
+                    why, lines = desk.lead_command(
+                        user["id"], data.get("op"), data.get("city_id"),
+                        data.get("user_ids"), data.get("page"),
+                        data.get("uid"), data.get("solo"))
+                    if why:
+                        raise ValueError(why)
+                    _json(self, 200, {
+                        "ok": True, "command": desk.command_of(user["id"]),
+                        "lines": lines,
+                    })
+                elif path == "/api/desk/strategy":
+                    from . import desk
+                    if not user.get("desk_test"):
+                        raise ValueError("这个号没开指挥测试")
+                    why = desk.save_strategy(user["id"], data)
+                    if why:
+                        raise ValueError(why)
+                    _json(self, 200, {"ok": True, "strategy": desk.own_strategy(user["id"])})
                 elif path == "/api/attacks/cancel":
                     try:
                         order_id = int(str(data.get("id", "")).strip())

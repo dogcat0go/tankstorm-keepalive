@@ -1,0 +1,445 @@
+<script setup>
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+
+const MAP_MIN_ZOOM = 1;
+const MAP_MAX_ZOOM = 8;
+const MAP_WHEEL_LINE = 0.06;
+const MAP_WHEEL_PIXEL = 0.0016;
+const MAP_TAP_SLOP = 24;
+const MAP_CITY_SLOP = 64;
+const MAP_POP_HALF_W = 160;
+const MAP_POP_HALF_H = 52;
+const MAP_REFRESH_MS = 2000;
+const CAPITAL_ID = 9101;
+
+const FLAG = {
+  1: "#009246",
+  2: "#E39A12",
+  3: "#6C3082",
+  4: "#DD0000",
+  5: "#8B5A2B",
+  6: "#0055A4",
+  21: "#2C2620",
+};
+
+const props = defineProps({
+  lead: { type: Boolean, default: false },
+  showErr: { type: Function, default: null },
+});
+
+const view = ref({ cities: [], width: 320, height: 180, team: null, countries: [], lead: false });
+const cityId = ref(0);
+const actOn = ref(false);
+const actAt = ref(null);
+const mapDrag = ref(false);
+const mapSvg = ref(null);
+const busy = ref(false);
+const lines = ref([]);
+let zoom = 1;
+let camX = 0;
+let camY = 0;
+let camSet = false;
+let camFrame = 0;
+let wheelDY = 0;
+let wheelMode = 0;
+let wheelX = 0;
+let wheelY = 0;
+let panDX = 0;
+let panDY = 0;
+let pinch = null;
+let pinchWant = null;
+let pointing = false;
+let mapBox = null;
+let dragMoved = false;
+let dragAt = null;
+let pressAt = null;
+let pressCity = null;
+let mapTimer = 0;
+let mapRaw = "";
+const fingers = new Map();
+
+const city = computed(() => (view.value.cities || []).find((c) => c.id === cityId.value) || null);
+const actStyle = computed(() => actAt.value
+  ? { left: actAt.value.x + "px", top: actAt.value.y + "px" }
+  : null);
+const seated = computed(() => {
+  const by = {};
+  for (const m of (view.value.team && view.value.team.roster) || []) {
+    if (m.state !== "in") continue;
+    const id = m.here_id || 0;
+    if (!id) continue;
+    if (!by[id]) by[id] = [];
+    by[id].push(m.username || "成员");
+  }
+  return by;
+});
+const edges = computed(() => {
+  const by = {};
+  for (const c of view.value.cities || []) by[c.id] = c;
+  const out = [];
+  for (const c of view.value.cities || []) {
+    for (const n of c.near || []) {
+      if (n > c.id && by[n]) out.push({ id: c.id + "-" + n, x1: c.x, y1: c.y, x2: by[n].x, y2: by[n].y });
+    }
+  }
+  return out;
+});
+const commanding = computed(() => !!(props.lead || view.value.lead));
+
+function fill(id) {
+  return FLAG[Math.abs(Number(id) || 0)] || "#A89880";
+}
+
+function ringR(c, kind) {
+  const base = c.capital || c.id === CAPITAL_ID ? 9 : 5.5;
+  if (kind === "seat") return base + 6;
+  return base + (seated.value[c.id] ? 12 : 6);
+}
+
+function mapSize() {
+  return { w: Number(view.value.width) || 1, h: Number(view.value.height) || 1 };
+}
+
+function frameBox() {
+  const { w, h } = mapSize();
+  const vw = w / zoom;
+  const vh = h / zoom;
+  return `${camX - vw / 2} ${camY - vh / 2} ${vw} ${vh}`;
+}
+
+function paintCam() {
+  const svg = mapSvg.value;
+  if (svg) svg.setAttribute("viewBox", frameBox());
+}
+
+function placeCam() {
+  const w = Number(view.value.width) || 0;
+  const h = Number(view.value.height) || 0;
+  if (!w || !h || camSet) return;
+  camX = w / 2;
+  camY = h / 2;
+  camSet = true;
+  paintCam();
+}
+
+function clampCam() {
+  const { w, h } = mapSize();
+  const vw = w / zoom;
+  const vh = h / zoom;
+  camX = vw >= w ? w / 2 : Math.min(w - vw / 2, Math.max(vw / 2, camX));
+  camY = vh >= h ? h / 2 : Math.min(h - vh / 2, Math.max(vh / 2, camY));
+}
+
+async function loadMap() {
+  const r = await fetch("/api/desk/map", { credentials: "same-origin" });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || "请求失败");
+  const raw = JSON.stringify(data);
+  if (raw !== mapRaw) {
+    mapRaw = raw;
+    view.value = data;
+    await nextTick();
+    placeCam();
+    paintCam();
+  } else if (!camSet) {
+    await nextTick();
+    placeCam();
+  }
+}
+
+function unitScale(svg) {
+  const m = svg && svg.getScreenCTM && svg.getScreenCTM();
+  if (!m || !m.a || !m.d) return { x: 1, y: 1 };
+  return { x: 1 / m.a, y: 1 / m.d };
+}
+
+function scheduleCam() {
+  if (camFrame) return;
+  camFrame = requestAnimationFrame(flushCam);
+}
+
+function zoomAt(svg, next, clientX, clientY) {
+  if (!svg.getScreenCTM() || next === zoom) return;
+  const pt = svg.createSVGPoint();
+  pt.x = clientX;
+  pt.y = clientY;
+  const here = pt.matrixTransform(svg.getScreenCTM().inverse());
+  const { w, h } = mapSize();
+  const vw = w / zoom;
+  const vh = h / zoom;
+  const fx = (here.x - (camX - vw / 2)) / vw;
+  const fy = (here.y - (camY - vh / 2)) / vh;
+  const nw = w / next;
+  const nh = h / next;
+  camX = here.x - fx * nw + nw / 2;
+  camY = here.y - fy * nh + nh / 2;
+  zoom = next;
+  clampCam();
+  paintCam();
+}
+
+function flushCam() {
+  camFrame = 0;
+  const svg = mapSvg.value;
+  if (!svg) {
+    wheelDY = 0;
+    panDX = 0;
+    panDY = 0;
+    pinchWant = null;
+    return;
+  }
+  if (panDX || panDY) {
+    const u = unitScale(svg);
+    camX -= panDX * u.x;
+    camY -= panDY * u.y;
+    panDX = 0;
+    panDY = 0;
+    clampCam();
+    paintCam();
+  }
+  if (pinchWant != null) {
+    const next = pinchWant;
+    pinchWant = null;
+    zoomAt(svg, next, wheelX, wheelY);
+  }
+  if (!wheelDY || !svg.getScreenCTM()) {
+    wheelDY = 0;
+    return;
+  }
+  const step = wheelMode === 1 ? MAP_WHEEL_LINE : MAP_WHEEL_PIXEL;
+  const next = Math.min(MAP_MAX_ZOOM, Math.max(MAP_MIN_ZOOM, zoom * Math.exp(-wheelDY * step)));
+  wheelDY = 0;
+  zoomAt(svg, next, wheelX, wheelY);
+}
+
+function onMapWheel(e) {
+  wheelDY += e.deltaY;
+  wheelMode = e.deltaMode;
+  wheelX = e.clientX;
+  wheelY = e.clientY;
+  scheduleCam();
+}
+
+function fingerSpan() {
+  const pts = [...fingers.values()];
+  if (pts.length < 2) return null;
+  const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
+  return { dist, x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+}
+
+function cityAt(clientX, clientY) {
+  const svg = mapSvg.value;
+  const m = svg && svg.getScreenCTM && svg.getScreenCTM();
+  if (!m) return null;
+  const scale = Math.hypot(m.a, m.b) || 1;
+  let hit = null;
+  let best = Infinity;
+  for (const c of view.value.cities || []) {
+    const dx = clientX - (m.a * c.x + m.c * c.y + m.e);
+    const dy = clientY - (m.b * c.x + m.d * c.y + m.f);
+    const r = Math.max(28, ((c.capital || c.id === CAPITAL_ID) ? 9 : 5.5) * scale + 18);
+    const dd = dx * dx + dy * dy;
+    if (dd <= r * r && dd < best) {
+      best = dd;
+      hit = c;
+    }
+  }
+  return hit;
+}
+
+function onMapDown(e) {
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  mapBox = e.currentTarget;
+  const span = fingerSpan();
+  if (span) {
+    pinch = { dist: span.dist, zoom, x: span.x, y: span.y };
+    dragMoved = true;
+    mapDrag.value = true;
+  } else {
+    dragMoved = false;
+    dragAt = { x: e.clientX, y: e.clientY };
+    pressAt = { x: e.clientX, y: e.clientY };
+    pressCity = cityAt(e.clientX, e.clientY);
+  }
+  if (pointing) return;
+  pointing = true;
+  window.addEventListener("pointermove", onMapMove);
+  window.addEventListener("pointerup", onMapUp);
+  window.addEventListener("pointercancel", onMapUp);
+}
+
+function onMapMove(e) {
+  if (!fingers.has(e.pointerId)) return;
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const span = fingerSpan();
+  if (span) {
+    if (!pinch) pinch = { dist: span.dist, zoom, x: span.x, y: span.y };
+    panDX += span.x - pinch.x;
+    panDY += span.y - pinch.y;
+    pinch.x = span.x;
+    pinch.y = span.y;
+    wheelX = span.x;
+    wheelY = span.y;
+    pinchWant = Math.min(MAP_MAX_ZOOM, Math.max(MAP_MIN_ZOOM, pinch.zoom * (span.dist / pinch.dist)));
+    dragMoved = true;
+    mapDrag.value = true;
+    scheduleCam();
+    return;
+  }
+  if (!dragAt) return;
+  const dx = e.clientX - dragAt.x;
+  const dy = e.clientY - dragAt.y;
+  const slop = pressCity ? MAP_CITY_SLOP : MAP_TAP_SLOP;
+  if (!dragMoved) {
+    if (dx * dx + dy * dy <= slop * slop) return;
+    dragMoved = true;
+    mapDrag.value = true;
+    dragAt = { x: e.clientX, y: e.clientY };
+    return;
+  }
+  panDX += dx;
+  panDY += dy;
+  dragAt = { x: e.clientX, y: e.clientY };
+  scheduleCam();
+}
+
+function onMapUp(e) {
+  if (e && e.pointerId != null) fingers.delete(e.pointerId);
+  else fingers.clear();
+  if (fingers.size >= 2) return;
+  pinch = null;
+  const start = pressAt;
+  const aimed = pressCity;
+  const x = e && e.clientX;
+  const y = e && e.clientY;
+  const slop = aimed ? MAP_CITY_SLOP : MAP_TAP_SLOP;
+  const tap = !!(e && e.type === "pointerup" && start && !dragMoved
+    && Math.hypot((x || start.x) - start.x, (y || start.y) - start.y) <= slop);
+  pressAt = null;
+  pressCity = null;
+  dragAt = null;
+  mapDrag.value = false;
+  if (!pointing) return;
+  pointing = false;
+  window.removeEventListener("pointermove", onMapMove);
+  window.removeEventListener("pointerup", onMapUp);
+  window.removeEventListener("pointercancel", onMapUp);
+  if (!tap) return;
+  const found = aimed || cityAt(x, y) || cityAt(start.x, start.y);
+  if (found) pick(found, e);
+}
+
+function placeAct(ev) {
+  const map = mapSvg.value && mapSvg.value.parentElement;
+  if (!map || !ev || typeof ev.clientX !== "number") {
+    actAt.value = null;
+    return;
+  }
+  const box = map.getBoundingClientRect();
+  actAt.value = {
+    x: Math.min(box.width - 8 - MAP_POP_HALF_W, Math.max(8 + MAP_POP_HALF_W, ev.clientX - box.left)),
+    y: Math.min(box.height - 8 - MAP_POP_HALF_H, Math.max(8 + MAP_POP_HALF_H, ev.clientY - box.top)),
+  };
+}
+
+function pick(c, ev) {
+  cityId.value = c.id;
+  actOn.value = true;
+  placeAct(ev);
+}
+
+async function act(op) {
+  if (!city.value || busy.value) return;
+  busy.value = true;
+  try {
+    if (!commanding.value && op !== "move" && op !== "attack") {
+      throw new Error("只能移动或单人攻击");
+    }
+    const path = commanding.value ? "/api/desk/command" : "/api/desk/self";
+    const r = await fetch(path, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ op, city_id: city.value.id }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || "请求失败");
+    lines.value = data.lines || [];
+    actOn.value = false;
+    await loadMap();
+  } catch (e) {
+    if (props.showErr) props.showErr(e.message);
+  } finally {
+    busy.value = false;
+  }
+}
+
+watch(() => props.lead, () => { actOn.value = false; });
+
+onMounted(() => {
+  loadMap().catch((e) => { if (props.showErr) props.showErr(e.message); });
+  mapTimer = setInterval(() => { loadMap().catch(() => {}); }, MAP_REFRESH_MS);
+});
+onUnmounted(() => {
+  clearInterval(mapTimer);
+  onMapUp();
+  if (camFrame) cancelAnimationFrame(camFrame);
+});
+</script>
+
+<template>
+  <div class="desk squad-map">
+    <div
+      class="desk-map"
+      :class="{ 'is-drag': mapDrag }"
+      @wheel.prevent="onMapWheel"
+      @pointerdown="onMapDown">
+      <svg v-if="view.cities.length" ref="mapSvg" role="img" aria-label="城市地图">
+        <line v-for="e in edges" :key="e.id" :x1="e.x1" :y1="e.y1" :x2="e.x2" :y2="e.y2" />
+        <g v-for="c in view.cities" :key="c.id" :data-city="c.id">
+          <circle
+            v-if="seated[c.id]"
+            class="desk-ring desk-ring-seat"
+            :cx="c.x" :cy="c.y" :r="ringR(c, 'seat')">
+            <title>{{ seated[c.id].join("、") }}</title>
+          </circle>
+          <circle
+            v-if="c.id === cityId"
+            class="desk-ring desk-ring-pick"
+            :cx="c.x" :cy="c.y" :r="ringR(c, 'pick')" />
+          <circle
+            :cx="c.x" :cy="c.y" :r="c.capital || c.id === CAPITAL_ID ? 9 : 5.5"
+            :fill="fill(c.owner)"
+            :stroke="c.id === cityId ? '#1a1a1a' : '#fff'"
+            :stroke-width="c.id === cityId ? 2.4 : 1">
+            <title>{{ c.name }} {{ c.id }}<template v-if="seated[c.id]"> · {{ seated[c.id].join("、") }}</template></title>
+          </circle>
+          <text :x="c.lx || c.x + 8" :y="c.ly || c.y + 3" text-anchor="middle">{{ c.name }}</text>
+        </g>
+      </svg>
+      <p v-else class="muted">城市目录还没装上。</p>
+      <div
+        v-if="actOn && city"
+        class="desk-act"
+        :style="actStyle"
+        role="dialog"
+        :aria-label="city.name + ' 的操作'"
+        @pointerdown.stop
+        @wheel.stop>
+        <div class="desk-pop-head">
+          <h3>{{ city.name }} {{ city.id }}</h3>
+          <button type="button" class="ghost" @click="actOn = false">关闭</button>
+        </div>
+        <div class="desk-tools" role="group" aria-label="操作">
+          <button type="button" :disabled="busy" @click="act('move')">移动</button>
+          <button v-if="commanding" type="button" :disabled="busy" @click="act('attack')">攻打</button>
+          <button v-else type="button" :disabled="busy" @click="act('attack')">单人攻击</button>
+        </div>
+      </div>
+    </div>
+    <ul v-if="lines.length" class="desk-lines">
+      <li v-for="(line, i) in lines" :key="i">{{ line }}</li>
+    </ul>
+  </div>
+</template>
