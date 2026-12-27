@@ -1078,6 +1078,24 @@ def own_hits(user_id, page=1, who="", result="", q="") -> dict:
     return citydb.list_desk_hits(own_team_id(user_id), page, who, result, q)
 
 
+def _open_note(note) -> bool:
+    return "打开" in str(note or "")
+
+
+def _hide_others_open(roster, user_id, lead) -> None:
+    """队员页不跟别人的打开状态和名单。攻打、移动这些说明仍给全队看。"""
+    if lead:
+        return
+    uid = int(user_id)
+    for member in roster or []:
+        if int(member.get("id") or 0) == uid:
+            continue
+        if _open_note(member.get("desk_note")):
+            member["desk_note"] = ""
+        if "look" in member:
+            member["look"] = {}
+
+
 def own_map(user_id) -> dict:
     """已加入的人看自己编队的地图。没入队则空。"""
     team_id = own_team_id(user_id)
@@ -1091,6 +1109,7 @@ def own_map(user_id) -> dict:
             team = row
             break
     spots = {item["id"]: item for item in seats(team_id).get("roster") or []}
+    lead = bool(team and int(team.get("organizer_id") or 0) == int(user_id))
     if team:
         for member in team.get("roster") or []:
             spot = spots.get(member["id"]) or {}
@@ -1101,6 +1120,7 @@ def own_map(user_id) -> dict:
             status = citydb.attack_status(member["id"])
             member["desk_note"] = status.get("desk_note") or ""
             member["look"] = citydb.load_desk_look(member["id"])
+        _hide_others_open(team.get("roster"), user_id, lead)
     return {
         "cities": cities,
         "width": width,
@@ -1108,7 +1128,7 @@ def own_map(user_id) -> dict:
         "team": team,
         "countries": _countries(),
         "self": int(user_id),
-        "lead": bool(team and int(team.get("organizer_id") or 0) == int(user_id)),
+        "lead": lead,
     }
 
 
@@ -1118,10 +1138,12 @@ def own_notice(user_id) -> dict:
 
 
 def lead_command(user_id, op, city_id, user_ids=None, page=0, uid="", solo=False) -> tuple:
-    """指挥者在自己的组队页下指令。"""
+    """指挥者在自己的组队页下指令。打开城市只排指挥者自己。"""
     team_id = _led_by(user_id)
     if not team_id:
         return "你不是编队的指挥者", []
+    if str(op or "") == "open":
+        user_ids = [int(user_id)]
     return order(team_id, op, city_id, user_ids, page, uid, user_id, solo)
 
 
@@ -1288,6 +1310,8 @@ def command_of(user_id) -> dict:
     organizer_id = int(row[3] or 0)
     state = row[5] if row[5] in ("wait", "in") else "wait"
     task = row[7] if row[7] in ("run", "pause", "idle") else "idle"
+    roster = _roster(row[0], organizer_id)
+    _hide_others_open(roster, user_id, organizer_id == user_id)
     return {
         "team_id": int(row[0]),
         "name": row[4] or _TEAM_NAME,
@@ -1301,7 +1325,7 @@ def command_of(user_id) -> dict:
         "accept": state == "in",
         "task": task,
         "task_text": _task_text(task),
-        "roster": _roster(row[0], organizer_id),
+        "roster": roster,
     }
 
 

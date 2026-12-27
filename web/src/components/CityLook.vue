@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 
 const LOOK_PAGE_SIZE = 15;
+const SELF_NONE = 0;
 
 const props = defineProps({
   city: { type: Object, default: null },
@@ -12,6 +13,7 @@ const props = defineProps({
   together: { type: Boolean, default: false },
   assign: { type: Boolean, default: false },
   clear: { type: Boolean, default: false },
+  selfId: { type: Number, default: 0 },
 });
 
 const emit = defineEmits(["close", "page", "hit", "clear"]);
@@ -31,6 +33,12 @@ const looks = computed(() => {
 const shownLook = computed(() => {
   const cityId = props.city ? props.city.id : 0;
   const rows = looks.value.filter((row) => row.look.city === cityId);
+  const selfId = Number(props.selfId) || SELF_NONE;
+  if (selfId) {
+    return rows.find((row) => Number(row.who.id) === selfId && Number(row.look.page) === lookPage.value)
+      || rows.find((row) => Number(row.who.id) === selfId)
+      || null;
+  }
   return rows.find((row) => Number(row.look.page) === lookPage.value) || rows[0] || null;
 });
 const lookBag = computed(() => (shownLook.value && shownLook.value.look) || null);
@@ -71,7 +79,9 @@ const opening = computed(() => {
   const look = lookBag.value;
   if (!props.city || (look && !lookWaiting.value)) return "";
   const id = String(props.city.id);
+  const selfId = Number(props.selfId) || SELF_NONE;
   for (const a of props.members || []) {
+    if (selfId && Number(a.id) !== selfId) continue;
     const note = a.desk_note || "";
     if (note.includes("打开") && note.includes(id)) return note;
   }
