@@ -1293,6 +1293,15 @@ def can_page(user: dict) -> bool:
     return look_tier(user.get("tier") or "")
 
 
+def can_squad(user: dict) -> bool:
+    """初级、中级、高级、高级pro 登录后可以用国战组队。监控等级不行。管理员可以。"""
+    if not user:
+        return False
+    if user.get("admin"):
+        return True
+    return not look_tier(user.get("tier") or "")
+
+
 def can_soul_token(user: dict) -> bool:
     """管理员始终可以买军魂领悟令。别的账号要单独打开。"""
     return bool(user.get("admin")) or bool(user.get("soul_token_on"))
@@ -1568,25 +1577,6 @@ def set_member_tier(user_id: int, tier: str) -> str:
     finally:
         conn.close()
     log.info("登录账号 %s 的会员等级改为 %s", username_of(user_id), tier)
-    return ""
-
-
-def set_desk_test(user_id: int, on) -> str:
-    """打开或关掉这个号的指挥测试。成功返回空字符串。"""
-    user_id = int(user_id or 0)
-    if user_id <= 0:
-        return "没有这个账号"
-    flag = str(on).lower() in ("1", "true", "on", "yes") if not isinstance(on, bool) else on
-    conn = connect()
-    try:
-        cur = conn.execute(
-            "UPDATE app_user SET desk_test=? WHERE id=?",
-            (1 if flag else 0, user_id))
-        conn.commit()
-        if cur.rowcount != 1:
-            return "没有这个账号"
-    finally:
-        conn.close()
     return ""
 
 
@@ -3686,18 +3676,20 @@ def ap_card_line(user_id: int = 0) -> int:
 
 
 def desk_strategy_on(user_id: int = 0) -> bool:
-    """开了指挥测试的号，组队页上的攻打策略按自己保存的来。"""
+    """能用国战组队、并且正在编队任务里的号，攻打策略按自己保存的来。"""
     user_id = int(user_id or 0)
     if user_id <= 0:
         return False
     conn = connect(readonly=True)
     try:
         row = conn.execute(
-            "SELECT IFNULL(desk_test,0) FROM app_user WHERE id=?",
+            "SELECT IFNULL(tier,'初级'), IFNULL(admin,0) FROM app_user WHERE id=?",
             (user_id,)).fetchone()
     finally:
         conn.close()
-    return bool(row and row[0])
+    if not row or not can_squad({"tier": row[0], "admin": bool(row[1])}):
+        return False
+    return bool(desk_driving() or squad_seat(user_id))
 
 
 def _stored_tier(user_id: int) -> str:

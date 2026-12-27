@@ -258,7 +258,7 @@ def _user_out(user: dict) -> dict:
         "modo_cards": int(user.get("modo_cards") or 0),
         "region": int(user.get("region") or 0),
         "off_at": user.get("off_at") or "",
-        "desk_test": bool(user.get("desk_test")),
+        "squad": citydb.can_squad(user),
     }
 
 
@@ -730,8 +730,8 @@ def _handler(config: dict):
                     "process": citydb.attack_status(user["id"]),
                     "storms": citydb.list_storm_rejects(user["id"]),
                     "storm_day": citydb.storm_rejects_day(user["id"]),
-                    "command": desk.command_of(user["id"]) if user.get("desk_test") else {},
-                    "desk_test": bool(user.get("desk_test")),
+                    "command": desk.command_of(user["id"]) if citydb.can_squad(user) else {},
+                    "squad": citydb.can_squad(user),
                 })
                 return
             if path == "/api/base":
@@ -866,8 +866,8 @@ def _handler(config: dict):
                 if not user:
                     _json(self, 401, {"error": "请先登录"})
                     return
-                if not user.get("desk_test"):
-                    _json(self, 403, {"error": "这个号没开指挥测试"})
+                if not citydb.can_squad(user):
+                    _json(self, 403, {"error": "这个号不能用国战组队"})
                     return
                 from . import desk
                 _json(self, 200, desk.own_seats(user["id"]))
@@ -877,8 +877,8 @@ def _handler(config: dict):
                 if not user:
                     _json(self, 401, {"error": "请先登录"})
                     return
-                if not user.get("desk_test"):
-                    _json(self, 403, {"error": "这个号没开指挥测试"})
+                if not citydb.can_squad(user):
+                    _json(self, 403, {"error": "这个号不能用国战组队"})
                     return
                 from . import desk
                 q = parse_qs(urlparse(self.path).query)
@@ -893,8 +893,8 @@ def _handler(config: dict):
                 if not user:
                     _json(self, 401, {"error": "请先登录"})
                     return
-                if not user.get("desk_test"):
-                    _json(self, 403, {"error": "这个号没开指挥测试"})
+                if not citydb.can_squad(user):
+                    _json(self, 403, {"error": "这个号不能用国战组队"})
                     return
                 from . import desk
                 _json(self, 200, desk.own_map(user["id"]))
@@ -904,8 +904,8 @@ def _handler(config: dict):
                 if not user:
                     _json(self, 401, {"error": "请先登录"})
                     return
-                if not user.get("desk_test"):
-                    _json(self, 403, {"error": "这个号没开指挥测试"})
+                if not citydb.can_squad(user):
+                    _json(self, 403, {"error": "这个号不能用国战组队"})
                     return
                 from . import desk
                 _json(self, 200, desk.own_notice(user["id"]))
@@ -915,8 +915,8 @@ def _handler(config: dict):
                 if not user:
                     _json(self, 401, {"error": "请先登录"})
                     return
-                if not user.get("desk_test"):
-                    _json(self, 403, {"error": "这个号没开指挥测试"})
+                if not citydb.can_squad(user):
+                    _json(self, 403, {"error": "这个号不能用国战组队"})
                     return
                 from . import desk
                 _json(self, 200, desk.own_strategy(user["id"]))
@@ -1357,56 +1357,56 @@ def _handler(config: dict):
                     })
                 elif path == "/api/desk/accept":
                     from . import desk
-                    if not user.get("desk_test"):
-                        raise ValueError("这个号没开指挥测试")
+                    if not citydb.can_squad(user):
+                        raise ValueError("这个号不能用国战组队")
                     why = desk.set_accept(user["id"], data.get("on"))
                     if why:
                         raise ValueError(why)
                     _json(self, 200, {"ok": True, "command": desk.command_of(user["id"])})
                 elif path == "/api/desk/invite":
                     from . import desk
-                    if not user.get("desk_test"):
-                        raise ValueError("这个号没开指挥测试")
+                    if not citydb.can_squad(user):
+                        raise ValueError("这个号不能用国战组队")
                     why = desk.invite_own(user["id"], data.get("username"))
                     if why:
                         raise ValueError(why)
                     _json(self, 200, {"ok": True, "command": desk.command_of(user["id"])})
                 elif path == "/api/desk/kick":
                     from . import desk
-                    if not user.get("desk_test"):
-                        raise ValueError("这个号没开指挥测试")
+                    if not citydb.can_squad(user):
+                        raise ValueError("这个号不能用国战组队")
                     why = desk.kick_own(user["id"], data.get("user_id"))
                     if why:
                         raise ValueError(why)
                     _json(self, 200, {"ok": True, "command": desk.command_of(user["id"])})
                 elif path == "/api/desk/name":
                     from . import desk
-                    if not user.get("desk_test"):
-                        raise ValueError("这个号没开指挥测试")
+                    if not citydb.can_squad(user):
+                        raise ValueError("这个号不能用国战组队")
                     why = desk.rename_own(user["id"], data.get("name"))
                     if why:
                         raise ValueError(why)
                     _json(self, 200, {"ok": True, "command": desk.command_of(user["id"])})
                 elif path == "/api/desk/task":
                     from . import desk
-                    if not user.get("desk_test"):
-                        raise ValueError("这个号没开指挥测试")
+                    if not citydb.can_squad(user):
+                        raise ValueError("这个号不能用国战组队")
                     why = desk.set_task_own(user["id"], data.get("state"))
                     if why:
                         raise ValueError(why)
                     _json(self, 200, {"ok": True, "command": desk.command_of(user["id"])})
                 elif path == "/api/desk/self":
                     from . import desk
-                    if not user.get("desk_test"):
-                        raise ValueError("这个号没开指挥测试")
+                    if not citydb.can_squad(user):
+                        raise ValueError("这个号不能用国战组队")
                     why = desk.member_act(user["id"], data.get("op"), data.get("city_id"))
                     if why:
                         raise ValueError(why)
                     _json(self, 200, {"ok": True, "command": desk.command_of(user["id"])})
                 elif path == "/api/desk/command":
                     from . import desk
-                    if not user.get("desk_test"):
-                        raise ValueError("这个号没开指挥测试")
+                    if not citydb.can_squad(user):
+                        raise ValueError("这个号不能用国战组队")
                     why, lines = desk.lead_command(
                         user["id"], data.get("op"), data.get("city_id"),
                         data.get("user_ids"), data.get("page"),
@@ -1419,8 +1419,8 @@ def _handler(config: dict):
                     })
                 elif path == "/api/desk/strategy":
                     from . import desk
-                    if not user.get("desk_test"):
-                        raise ValueError("这个号没开指挥测试")
+                    if not citydb.can_squad(user):
+                        raise ValueError("这个号不能用国战组队")
                     why = desk.save_strategy(user["id"], data)
                     if why:
                         raise ValueError(why)
@@ -1686,18 +1686,6 @@ def _handler(config: dict):
                         raise ValueError("账号编号不对") from None
                     why = citydb.apply_member_expiry(
                         user_id, data.get("action"), data.get("expires_at"))
-                    if why:
-                        raise ValueError(why)
-                    _json(self, 200, {"ok": True, "members": _member_views()})
-                elif path == "/api/admin/members/desk-test":
-                    if not user.get("admin"):
-                        _json(self, 403, {"error": "只有管理员能改指挥测试"})
-                        return
-                    try:
-                        user_id = int(str(data.get("user_id", "")).strip())
-                    except (TypeError, ValueError):
-                        raise ValueError("账号编号不对") from None
-                    why = citydb.set_desk_test(user_id, data.get("on"))
                     if why:
                         raise ValueError(why)
                     _json(self, 200, {"ok": True, "members": _member_views()})
