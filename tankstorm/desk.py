@@ -704,63 +704,13 @@ def _run_morale(rec, sock, config, country_war):
 
 
 def _run_attack(rec, sock, config, beater, city, country_war):
-    my = _country(rec, config, country_war)
-    if not my:
-        citydb.note_desk_text("读不到自己的国家，不能攻打")
-        return
-    owner = int((citydb.city_map().get(city) or {}).get("owner") or 0)
-    label = _label(city)
-    if owner == my:
-        citydb.note_desk_text(f"{label} 是己方城市")
-        return
-    citydb.note_desk_text(f"正在攻打 {label}")
-    with _lane():
-        out = country_war.walk_to(
-            rec, sock, config, city, beat=beater,
-            enter_target=True, max_steps=_ATTACK_STEPS)
-    why = str((out or {}).get("停止原因") or "").strip()
-    landed = int((out or {}).get("走到") or 0)
-    if why:
-        citydb.note_desk_text(f"攻打 {label} 时停下：{why}")
-    elif landed == city:
-        citydb.note_desk_text(f"已攻到 {label}")
-    else:
-        citydb.note_desk_text(
-            f"朝 {label} 走了，停在 {_label(landed)}。这一次最多走进 {_ATTACK_STEPS} 座城")
-    _note_here(out)
+    from . import desk_fight
+    desk_fight.run_attack(rec, sock, config, beater, city, country_war)
 
 
 def _run_clear(rec, sock, config, beater, city, uid="", again=False):
-    user_id = citydb.attack_context_user()
-    uid = str(uid or "").strip()
-    label = _label(city)
-    if not citydb.attack_tier(citydb.user_tier(user_id)):
-        citydb.note_desk_text("攻打需要中级或高级订阅" if uid else "清城需要中级或高级订阅")
-        return
-    conn = citydb.connect(readonly=True)
-    try:
-        row = conn.execute(
-            "SELECT IFNULL(card_max,100) FROM app_user WHERE id=?",
-            (int(user_id),)).fetchone()
-    finally:
-        conn.close()
-    cards = int(row[0]) if row and row[0] is not None else 100
-    why = citydb.add_attack_order(user_id, city, uid, cards=cards)
-    if why:
-        citydb.note_desk_text(f"{'攻打' if uid else '清城'} {label} 没排上：{why}")
-        return
-    job = citydb.claim_named_order(user_id, city, uid)
-    if not job:
-        citydb.note_desk_text(f"{label} 的{'攻打' if uid else '清城'}还在打")
-        return
-    citydb.note_desk_text(f"正在攻打 {label} 的 {uid}" if uid else f"正在清城 {label}")
-    from . import socket_keepalive
-    if again and uid:
-        citydb.ignore_fail_once(uid)
-    try:
-        socket_keepalive._fight_claimed(rec, sock, config, beater, job)
-    finally:
-        citydb.clear_ignore_fail()
+    from . import desk_fight
+    desk_fight.run_clear(rec, sock, config, beater, city, uid, again)
 
 
 def _open_city(rec, sock, config, city, country_war, page=0):
@@ -1015,10 +965,11 @@ def _place(who, status) -> dict:
     head = here.split(" ", 1)[0]
     here_id = int(head) if head.isdigit() else 0
     return {
-        "here": here,
-        "here_id": here_id,
-        "cards": int(who.get("cards") if who.get("cards") is not None else 100),
-    }
+            "here": here,
+            "here_id": here_id,
+            "cards": int(who.get("cards") if who.get("cards") is not None else 100),
+            "desk_note": status.get("desk_note") or "",
+        }
 
 
 def _seat(state) -> str:
@@ -1594,6 +1545,29 @@ def set_accept(user_id, on) -> str:
     return ""
 
 
+def strategy_who(actor_id, target_id=0):
+    """谁的策略可以看、可以改。自己总能改自己的。指挥者可以改已加入队员的。"""
+    try:
+        actor_id = int(actor_id)
+    except (TypeError, ValueError):
+        return 0, "没有这个账号"
+    if actor_id <= 0:
+        return 0, "没有这个账号"
+    try:
+        target_id = int(target_id or 0)
+    except (TypeError, ValueError):
+        return 0, "没有这个账号"
+    if target_id <= 0 or target_id == actor_id:
+        return actor_id, ""
+    team_id = _led_by(actor_id)
+    if not team_id:
+        return 0, "只能改自己的攻打策略"
+    for row in _member_rows(team_id):
+        if row["id"] == target_id and row["state"] == "in":
+            return target_id, ""
+    return 0, "这个号不在这支编队里"
+
+
 def own_strategy(user_id) -> dict:
     """这个号自己的攻打策略。只读自己的。"""
     saved = citydb.clear_settings(user_id)
@@ -1610,18 +1584,24 @@ def own_strategy(user_id) -> dict:
         "retreat": retreat_on,
         "retreat_hops": hops,
         "away_morale": int(saved.get("away_morale") or 0),
+        "user_id": int(user_id),
     }
 
 
+def read_strategy(actor_id, target_id=0):
+    """读自己或指挥者指定队员的策略。返回 (策略, 错误)。"""
+    who, why = strategy_who(actor_id, target_id)
+    if why:
+        return {}, why
+    return own_strategy(who), ""
+
+
 def save_strategy(user_id, data) -> str:
-    """保存这个号自己的攻打策略。成功返回空字符串。"""
-    try:
-        user_id = int(user_id)
-    except (TypeError, ValueError):
-        return "没有这个账号"
-    if user_id <= 0:
-        return "没有这个账号"
+    """保存自己或指挥者指定队员的攻打策略。成功返回空字符串。"""
     data = data if isinstance(data, dict) else {}
+    user_id, why = strategy_who(user_id, data.get("user_id"))
+    if why:
+        return why
     saved = citydb.clear_settings(user_id)
     preset = str(data.get("preset") or "")
     if preset == "officer_guard":

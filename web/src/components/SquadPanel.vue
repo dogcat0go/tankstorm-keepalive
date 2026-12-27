@@ -154,6 +154,7 @@ function drop() {
         <span class="muted">{{ m.organizer ? "指挥者 · " : "" }}{{ m.status }} · {{ m.presence || (m.online ? "在线" : "离线") }}</span>
         <span v-if="lead || squad.self || squad.state === 'in'" class="muted">{{ m.here || "城市未知" }}</span>
         <span v-if="lead || squad.self || squad.state === 'in'" class="muted">恢复卡 {{ m.cards ?? 0 }}</span>
+        <span v-if="m.desk_note" class="muted">{{ m.desk_note }}</span>
         <span v-if="lead && !m.organizer && m.state !== 'out'" class="squad-member-actions">
           <button v-if="handoffSquad && m.state === 'in'" type="button" class="ghost" :disabled="busy" @click="handoff(m)">移交</button>
           <button type="button" class="ghost" :disabled="busy" @click="kick(m)">踢出</button>

@@ -4923,6 +4923,9 @@ def set_attack_status(phase: str, task: str = "", note: str = "") -> None:
             move_note = str(prev.get("move_note") or "").strip()
             if move_note:
                 data["move_note"] = move_note
+            desk_note = str(prev.get("desk_note") or "").strip()
+            if desk_note:
+                data["desk_note"] = desk_note
         _upsert_signal(name, json.dumps(data, ensure_ascii=False))
 
 
