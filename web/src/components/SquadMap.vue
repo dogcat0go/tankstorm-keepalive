@@ -26,6 +26,8 @@ const CAPITAL_ID = 9101;
 const SUPPLY_HOME_SCALE = 1000;
 const SUPPLY_CAPITAL_OFFSET = 101;
 const SUPPLY_CAP_MIN = 101;
+const NEED_START = "先开始编队任务";
+const TASK_PAUSE = "编队任务暂停着，先继续";
 
 const FLAG = {
   1: "#009246",
@@ -52,6 +54,7 @@ const mapDrag = ref(false);
 const mapSvg = ref(null);
 const busy = ref(false);
 const lines = ref([]);
+const hint = ref("");
 let zoom = 1;
 let camX = 0;
 let camY = 0;
@@ -438,12 +441,39 @@ async function postAct(body) {
   return data;
 }
 
+function taskState() {
+  return (view.value.team && view.value.team.task) || "";
+}
+
+function showActErr(message) {
+  const text = String(message || "");
+  if (text.includes(NEED_START)) {
+    hint.value = NEED_START;
+    return;
+  }
+  if (props.showErr) props.showErr(text);
+}
+
+function blockAttackIfIdle() {
+  const task = taskState();
+  if (task === "pause") {
+    if (props.showErr) props.showErr(TASK_PAUSE);
+    return true;
+  }
+  if (task !== "run") {
+    hint.value = NEED_START;
+    return true;
+  }
+  return false;
+}
+
 async function act(op) {
   if (!city.value || busy.value) return;
   if (op === "open") {
     await sendOpen(0);
     return;
   }
+  if (op === "attack" && blockAttackIfIdle()) return;
   busy.value = true;
   try {
     if (!commanding.value && op !== "move" && op !== "attack") {
@@ -454,7 +484,7 @@ async function act(op) {
     actOn.value = false;
     await loadMap();
   } catch (e) {
-    if (props.showErr) props.showErr(e.message);
+    showActErr(e.message);
   } finally {
     busy.value = false;
   }
@@ -462,9 +492,9 @@ async function act(op) {
 
 async function sendOpen(page) {
   if (!city.value || busy.value) return;
-  const task = (view.value.team && view.value.team.task) || "";
+  const task = taskState();
   if (task === "pause") {
-    if (props.showErr) props.showErr("编队任务暂停着，先继续");
+    if (props.showErr) props.showErr(TASK_PAUSE);
     return;
   }
   busy.value = true;
@@ -473,6 +503,7 @@ async function sendOpen(page) {
     asked.value = city.value.id;
     actOn.value = false;
     const body = { op: "open", city_id: city.value.id };
+    if (commanding.value && view.value.self) body.user_ids = [view.value.self];
     if (page > 0) body.page = page;
     let data = null;
     for (let i = 0; i < OPEN_RETRY_MAX; i++) {
@@ -504,13 +535,13 @@ async function supplyMorale() {
     return;
   }
   if (!canSupply(city.value)) return;
-  const task = (view.value.team && view.value.team.task) || "";
+  const task = taskState();
   if (task === "pause") {
-    if (props.showErr) props.showErr("编队任务暂停着，先继续");
+    if (props.showErr) props.showErr(TASK_PAUSE);
     return;
   }
   if (task !== "run") {
-    if (props.showErr) props.showErr("先开始编队任务");
+    if (props.showErr) props.showErr(NEED_START);
     return;
   }
   if (!window.confirm("用体力补士气？人要在本国首都或相邻城，体力要大于 70。")) return;
@@ -566,6 +597,7 @@ async function hitPerson(p, together, whoId) {
     if (props.showErr) props.showErr("队员不能一起进攻");
     return;
   }
+  if (together && blockAttackIfIdle()) return;
   if (commanding.value && !together && !whoId) {
     if (props.showErr) props.showErr("先选要调动的人");
     return;
@@ -610,7 +642,7 @@ async function hitPerson(p, together, whoId) {
     lines.value = data.lines || [];
     await loadMap();
   } catch (e) {
-    if (props.showErr) props.showErr(e.message);
+    showActErr(e.message);
   } finally {
     busy.value = false;
   }
@@ -694,6 +726,7 @@ onUnmounted(() => {
         :together="commanding"
         :assign="commanding"
         :clear="commanding"
+        :self-id="Number(view.self) || 0"
         @close="lookOn = false"
         @page="sendOpen"
         @hit="hitPerson"
@@ -703,5 +736,12 @@ onUnmounted(() => {
     <ul v-if="lines.length" class="desk-lines">
       <li v-for="(line, i) in lines" :key="i">{{ line }}</li>
     </ul>
+    <div v-if="hint" class="modal" @click.self="hint = ''">
+      <div class="modal-card bad" role="dialog" aria-modal="true" aria-labelledby="squad-start-title">
+        <h2 id="squad-start-title">{{ hint }}</h2>
+        <p>编队任务还没开始。先点开始，再攻打。</p>
+        <button type="button" @click="hint = ''">知道了</button>
+      </div>
+    </div>
   </div>
 </template>
