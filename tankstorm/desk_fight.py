@@ -104,6 +104,18 @@ def _cap_text(used, limit) -> str:
     return f"本次已用 {int(used)}/{int(limit)} 张恢复卡"
 
 
+def _plan_text(plan) -> str:
+    prefer = (plan or {}).get("prefer") or {}
+    bits = []
+    if prefer.get("officer"):
+        bits.append("优先卫队")
+    if prefer.get("vip"):
+        bits.append("优先VIP")
+    if prefer.get("only_officer"):
+        bits.append("专门打官员/卫队")
+    return "、".join(bits)
+
+
 def run_clear(rec, sock, config, beater, city, uid="", again=False) -> None:
     """清城或打指定的人。被打回首都就补完再打，恢复卡不超过这个号的上限。
 
@@ -168,7 +180,9 @@ def run_clear(rec, sock, config, beater, city, uid="", again=False) -> None:
 
 
 def run_attack(rec, sock, config, beater, city, country_war) -> None:
-    """一起攻打一座城。被打回首都就补完再走，恢复卡不超过这个号的上限。"""
+    """地图攻打一座城。和清城读同一套该号策略：优先卫队/VIP、专门打官员、
+    士气低于时补士气或撤退。被打回首都就补完再走，恢复卡不超过这个号的上限。
+    """
     user_id = citydb.attack_context_user()
     my = _country(rec, config, country_war)
     if not my:
@@ -191,14 +205,17 @@ def run_attack(rec, sock, config, beater, city, country_war) -> None:
         if left <= 0 and used > 0:
             citydb.note_desk_text(f"攻打 {label} 恢复卡已到上限，{_cap_text(used, limit)}")
             return
-        citydb.note_desk_text(f"正在攻打 {label}")
         fight_config = with_cards(config, left if limit else 0)
         from . import desk
+        country_war.guard_low_morale(sock, rec, fight_config)
+        plan = citydb.clear_fight_plan(user_id)
+        hint = _plan_text(plan)
+        citydb.note_desk_text(f"正在攻打 {label}" + (f"，{hint}" if hint else ""))
         with desk._lane():
             out = country_war.walk_to(
                 rec, sock, fight_config, city, beat=beater,
                 enter_target=True, max_steps=desk._ATTACK_STEPS,
-                move_cards=bag)
+                move_cards=bag, clear_plan=plan)
         used = max(used, int(bag.get("used") or 0), int((out or {}).get("用卡") or 0))
         bag["used"] = used
         why = str((out or {}).get("停止原因") or "").strip()
@@ -209,15 +226,16 @@ def run_attack(rec, sock, config, beater, city, country_war) -> None:
             citydb.note_desk_text(f"攻打 {label} 恢复卡已到上限，{_cap_text(used, limit)}")
             return
         if not defeated(why) and "出不了首都" not in why:
+            tail = f"，{hint}" if hint else ""
             if rounds > 1 and not why and landed == city:
-                citydb.note_desk_text(f"攻打 {label} 补完士气或行动力后继续，已攻到")
+                citydb.note_desk_text(f"攻打 {label} 补完士气或行动力后继续，已攻到{tail}")
             elif why:
-                citydb.note_desk_text(f"攻打 {label} 时停下：{why}")
+                citydb.note_desk_text(f"攻打 {label} 时停下：{why}{tail}")
             elif landed == city:
-                citydb.note_desk_text(f"已攻到 {label}")
+                citydb.note_desk_text(f"已攻到 {label}{tail}")
             else:
                 citydb.note_desk_text(
-                    f"朝 {label} 走了，停在 {_label(landed)}。这一次最多走进 {desk._ATTACK_STEPS} 座城")
+                    f"朝 {label} 走了，停在 {_label(landed)}。这一次最多走进 {desk._ATTACK_STEPS} 座城{tail}")
             return
         citydb.note_desk_text(f"攻打 {label} 被打回首都，补士气或行动力后继续")
         blocked = recover(rec, sock, with_cards(config, limit), bag)

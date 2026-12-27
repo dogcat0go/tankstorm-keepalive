@@ -4,6 +4,9 @@ import { computed, onMounted, ref, watch } from "vue";
 const STRATEGY_MORALE = 500;
 const HOPS_MIN = 1;
 const HOPS_MAX = 2;
+const CARD_CAP_DEFAULT = 100;
+const CARD_CAP_MIN = 0;
+const CARD_CAP_MAX = 999;
 
 const props = defineProps({
   squad: { type: Object, default: null },
@@ -16,6 +19,7 @@ const officerOnly = ref(false);
 const moraleSupply = ref(true);
 const retreat = ref(false);
 const retreatHops = ref(String(HOPS_MIN));
+const cardMax = ref(String(CARD_CAP_DEFAULT));
 const note = ref("");
 const busy = ref(false);
 const whoId = ref(0);
@@ -36,6 +40,8 @@ function apply(data) {
   moraleSupply.value = !retreat.value;
   const hops = Number(data.retreat_hops) || HOPS_MIN;
   retreatHops.value = String(hops < HOPS_MIN || hops > HOPS_MAX ? HOPS_MIN : hops);
+  const cap = Number(data.card_max);
+  cardMax.value = String(Number.isFinite(cap) && cap >= CARD_CAP_MIN && cap <= CARD_CAP_MAX ? cap : CARD_CAP_DEFAULT);
 }
 
 function strategyUrl() {
@@ -55,13 +61,14 @@ async function save(preset) {
   busy.value = true;
   note.value = "";
   try {
-    const body = preset ? { preset } : {
+    const body = preset ? { preset, card_max: cardMax.value } : {
       prio_officer: prioOfficer.value,
       prio_vip: prioVip.value,
       officer_only: officerOnly.value,
       morale_supply: moraleSupply.value,
       retreat: retreat.value,
       retreat_hops: retreatHops.value,
+      card_max: cardMax.value,
     };
     if (whoId.value) body.user_id = Number(whoId.value);
     const r = await fetch("/api/desk/strategy", {
@@ -146,7 +153,14 @@ onMounted(() => {
         </select>
       </label>
     </form>
-    <p class="muted">士气低于 {{ STRATEGY_MORALE }} 时，补士气就开原来的恢复卡。选撤退就退 1 到 2 座城。两种只走一种。被打回首都后仍按这个号自己的策略补士气或行动力，再继续进攻，恢复卡用到这个号配置的上限就停。</p>
+    <form class="lock-row" @submit.prevent="save()">
+      <span class="switch">恢复卡上限</span>
+      <label>最多
+        <input v-model="cardMax" class="mins" inputmode="numeric" autocomplete="off" />
+      </label>
+      <span class="muted">张。40003 和 40004 都算进这个上限。</span>
+    </form>
+    <p class="muted">地图攻打和打开后的清城都按这个号这一套。士气低于 {{ STRATEGY_MORALE }} 时，补士气就开原来的恢复卡。选撤退就退 1 到 2 座城。两种只走一种。被打回首都后仍按这个号自己的策略补士气或行动力，再继续进攻，恢复卡用到这个号配置的上限就停。</p>
     <p>
       <button type="button" :disabled="busy" @click="save()">保存</button>
       <span v-if="note" class="muted">{{ note }}</span>
