@@ -3929,9 +3929,12 @@ def _page_login_cookie(user_id: int) -> str:
     return os.path.join(folder, f"page-login-{int(user_id)}.json")
 
 
-def start_unbound_page_qr(config: dict, user_id: int, platform: str = "") -> str:
+def start_unbound_page_qr(config: dict, user_id: int, platform: str = "",
+                         accept_uin=None, on_bound=None) -> str:
     """还没绑定攻打 QQ 时，只在网页上出二维码。不读、不拉、不改正在跑的攻打进程。
-    扫上并记到这个登录账号之后，立刻拉起这个 QQ 的挂机保活。"""
+    扫上并记到这个登录账号之后，立刻拉起这个 QQ 的挂机保活。
+    accept_uin 若给出拒绝原因，这次扫码不绑定，并重新出码。
+    on_bound 在绑上之后调用；返回原因则解开这次绑定，不拉起挂机。"""
     import os
 
     from . import citydb
@@ -3976,7 +3979,7 @@ def start_unbound_page_qr(config: dict, user_id: int, platform: str = "") -> str
         log.info("登录账号 %s 还没有攻打 QQ，二维码在网页上：%s", who, path)
 
     def _run():
-        nonlocal cookie
+        nonlocal cookie, qq
         bound = ""
         limit_key = f"user:{user_id}"
         at = _current_limit(limit_key)
@@ -3992,6 +3995,18 @@ def start_unbound_page_qr(config: dict, user_id: int, platform: str = "") -> str
                 left = 180 if not until else max(1, int(until - time.time()))
                 if qq.qr_login(on_qr=on_page_qr, timeout_sec=min(180, left), until=until):
                     uin = str(getattr(qq, "uin", "") or "").strip()
+                    why = ""
+                    if accept_uin and uin.isdigit():
+                        why = str(accept_uin(uin) or "")
+                    if why:
+                        log.info("登录账号 %s 扫到 QQ %s，没有入队：%s", who, uin, why)
+                        try:
+                            os.remove(cookie)
+                        except OSError:
+                            pass
+                        qq = QQSession(cookie, qrcode_file=qr)
+                        qq.set_platform(plat)
+                        continue
                     if uin.isdigit() and citydb.confirm_attack_qq(user_id, uin):
                         _store_attack_cookie(user_id, cookie, uin)
                         remember_login_platform(user_id, uin, plat)
@@ -4000,6 +4015,16 @@ def start_unbound_page_qr(config: dict, user_id: int, platform: str = "") -> str
                         bound = uin
                         citydb.clear_login_expired(user_id)
                         citydb.note_attack_logging_in(user_id)
+                        if on_bound:
+                            why = str(on_bound(uin) or "")
+                            if why:
+                                log.info("登录账号 %s 扫码后没有入队：%s", who, why)
+                                citydb.clear_attack_binding(user_id)
+                                bound = ""
+                                cookie = _page_login_cookie(user_id)
+                                qq = QQSession(cookie, qrcode_file=qr)
+                                qq.set_platform(plat)
+                                continue
                     break
                 if _login_limit_hit(limit_key) and _abandon_login(limit_key, user_id):
                     log.info("登录账号 %s 超过 10 分钟还没扫上，关掉这次登录", who)

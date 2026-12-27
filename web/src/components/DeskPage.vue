@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import SquadPanel from "./SquadPanel.vue";
 import CityLook from "./CityLook.vue";
+import DeskQrInvite from "./DeskQrInvite.vue";
 
 const view = ref({ cities: [], accounts: [], teams: [], countries: [], width: 320, height: 180 });
 const err = ref("");
@@ -812,6 +813,7 @@ onUnmounted(() => {
       :kick-member="kickMember"
       :set-task="setTask"
     />
+    <DeskQrInvite :team-id="teamId" :allowed="!!view.qr_invite" />
   </div>
   <div class="desk">
     <div
