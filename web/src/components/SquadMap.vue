@@ -571,12 +571,31 @@ async function hitPerson(p, together, whoId) {
     return;
   }
   const who = p.name || p.uid;
-  let how = together ? "编队里还在的人一起进攻" : "用当前登录的这个号自己打";
-  if (commanding.value && !together) {
-    const row = lookMembers.value.find((m) => m.id === whoId);
-    how = `让 ${(row && row.username) || "这名队员"} 单人进攻`;
+  let again = false;
+  if (!commanding.value && !together) {
+    try {
+      const r = await fetch("/api/atk-fail", { credentials: "same-origin" });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || "请求失败");
+      const failed = (data.items || []).some((it) => String(it.uid) === String(p.uid));
+      if (failed) {
+        if (!window.confirm(`对方 ${who} 在战败库，是否继续进攻？`)) return;
+        again = true;
+      } else if (!window.confirm(`用当前登录的这个号自己打 ${who}？`)) {
+        return;
+      }
+    } catch (e) {
+      if (props.showErr) props.showErr(e.message);
+      return;
+    }
+  } else {
+    let how = together ? "编队里还在的人一起进攻" : "用当前登录的这个号自己打";
+    if (commanding.value && !together) {
+      const row = lookMembers.value.find((m) => m.id === whoId);
+      how = `让 ${(row && row.username) || "这名队员"} 单人进攻`;
+    }
+    if (!window.confirm(`${how} ${who}？`)) return;
   }
-  if (!window.confirm(`${how} ${who}？`)) return;
   busy.value = true;
   try {
     const body = {
@@ -586,6 +605,7 @@ async function hitPerson(p, together, whoId) {
       solo: !together,
     };
     if (commanding.value && !together) body.user_ids = [whoId];
+    if (!commanding.value && !together) body.again = again;
     const data = await postAct(body);
     lines.value = data.lines || [];
     await loadMap();
