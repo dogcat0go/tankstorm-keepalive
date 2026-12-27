@@ -560,23 +560,33 @@ async function clearCity() {
   }
 }
 
-async function hitPerson(p, together) {
+async function hitPerson(p, together, whoId) {
   if (!city.value || busy.value || !p || !p.uid) return;
   if (!commanding.value && together) {
     if (props.showErr) props.showErr("队员不能一起进攻");
     return;
   }
+  if (commanding.value && !together && !whoId) {
+    if (props.showErr) props.showErr("先选要调动的人");
+    return;
+  }
   const who = p.name || p.uid;
-  const how = together ? "编队里还在的人一起进攻" : "用当前登录的这个号自己打";
+  let how = together ? "编队里还在的人一起进攻" : "用当前登录的这个号自己打";
+  if (commanding.value && !together) {
+    const row = lookMembers.value.find((m) => m.id === whoId);
+    how = `让 ${(row && row.username) || "这名队员"} 单人进攻`;
+  }
   if (!window.confirm(`${how} ${who}？`)) return;
   busy.value = true;
   try {
-    const data = await postAct({
+    const body = {
       op: "attack",
       city_id: city.value.id,
       uid: String(p.uid),
       solo: !together,
-    });
+    };
+    if (commanding.value && !together) body.user_ids = [whoId];
+    const data = await postAct(body);
     lines.value = data.lines || [];
     await loadMap();
   } catch (e) {
@@ -662,6 +672,7 @@ onUnmounted(() => {
         :asked="asked"
         :busy="busy"
         :together="commanding"
+        :assign="commanding"
         :clear="commanding"
         @close="lookOn = false"
         @page="sendOpen"
