@@ -1183,6 +1183,26 @@ async function setSquadTask(state) {
   }
 }
 
+async function createSquad(name, countryId) {
+  commandBusy.value = true;
+  try {
+    const data = await api("/api/desk/team", { name, country_id: countryId });
+    command.value = data.command && data.command.team_id ? data.command : null;
+  } finally {
+    commandBusy.value = false;
+  }
+}
+
+async function dropSquad() {
+  commandBusy.value = true;
+  try {
+    const data = await api("/api/desk/drop", {});
+    command.value = data.command && data.command.team_id ? data.command : null;
+  } finally {
+    commandBusy.value = false;
+  }
+}
+
 let qrWait = 0;
 function reloadQr() {
   if (!qrSrc.value || qrWait >= 12) return;
@@ -2109,6 +2129,8 @@ onUnmounted(() => {
         :kick-member="kickMember"
         :set-task="setSquadTask"
         :answer="saveCommandAccept"
+        :create-squad="createSquad"
+        :drop-squad="dropSquad"
         :show-err="showErr"
         :err="err"
         :err-at="errAt"

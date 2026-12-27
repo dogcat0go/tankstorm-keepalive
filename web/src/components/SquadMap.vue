@@ -12,6 +12,9 @@ const MAP_POP_HALF_W = 160;
 const MAP_POP_HALF_H = 52;
 const MAP_REFRESH_MS = 2000;
 const CAPITAL_ID = 9101;
+const SUPPLY_HOME_SCALE = 1000;
+const SUPPLY_CAPITAL_OFFSET = 101;
+const SUPPLY_CAP_MIN = 101;
 
 const FLAG = {
   1: "#009246",
@@ -90,6 +93,12 @@ const edges = computed(() => {
 const commanding = computed(() => !!(props.lead || view.value.lead));
 const lookMembers = computed(() => (view.value.team && view.value.team.roster) || []);
 const countryId = computed(() => Number((view.value.team && view.value.team.country_id) || 0));
+const supplyCap = computed(() => countryId.value * SUPPLY_HOME_SCALE + SUPPLY_CAPITAL_OFFSET);
+
+function canSupply(c) {
+  const cap = supplyCap.value;
+  return !!(c && cap > SUPPLY_CAP_MIN && (c.id === cap || (c.near || []).includes(cap)));
+}
 
 function fill(id) {
   return FLAG[Math.abs(Number(id) || 0)] || "#A89880";
@@ -415,6 +424,69 @@ async function sendOpen(page) {
   }
 }
 
+async function supplyMorale() {
+  if (!city.value || busy.value) return;
+  if (!commanding.value) {
+    if (props.showErr) props.showErr("队员不能补士气");
+    return;
+  }
+  if (!canSupply(city.value)) return;
+  const task = (view.value.team && view.value.team.task) || "";
+  if (task === "pause") {
+    if (props.showErr) props.showErr("编队任务暂停着，先继续");
+    return;
+  }
+  if (task !== "run") {
+    if (props.showErr) props.showErr("先开始编队任务");
+    return;
+  }
+  if (!window.confirm("用体力补士气？人要在本国首都或相邻城，体力要大于 70。")) return;
+  busy.value = true;
+  try {
+    const data = await postAct({ op: "morale", city_id: 0 });
+    lines.value = data.lines || [];
+    actOn.value = false;
+    await loadMap();
+  } catch (e) {
+    if (props.showErr) props.showErr(e.message);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function startTask() {
+  const r = await fetch("/api/desk/task", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ state: "run" }),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || "请求失败");
+}
+
+async function clearCity() {
+  if (!city.value || busy.value) return;
+  if (!commanding.value) {
+    if (props.showErr) props.showErr("队员不能清城");
+    return;
+  }
+  const task = (view.value.team && view.value.team.task) || "";
+  const lead = task === "run" ? "" : (task === "pause" ? "指挥编队暂停着。继续并" : "指挥编队还没开启。开启并");
+  if (!window.confirm(`${lead}清城 ${city.value.name}？队里已加入的号都会排。留空 UID，按各号自己的清城页数和恢复卡打整座城。`)) return;
+  busy.value = true;
+  try {
+    if (task !== "run") await startTask();
+    const data = await postAct({ op: "clear", city_id: city.value.id });
+    lines.value = data.lines || [];
+    await loadMap();
+  } catch (e) {
+    if (props.showErr) props.showErr(e.message);
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function hitPerson(p, together) {
   if (!city.value || busy.value || !p || !p.uid) return;
   if (!commanding.value && together) {
@@ -500,11 +572,13 @@ onUnmounted(() => {
           <h3>{{ city.name }} {{ city.id }}</h3>
           <button type="button" class="ghost" @click="actOn = false">关闭</button>
         </div>
+        <p v-if="commanding && canSupply(city)" class="muted">这里可以用体力补士气</p>
         <div class="desk-tools" role="group" aria-label="操作">
           <button type="button" :disabled="busy" @click="act('move')">移动</button>
           <button v-if="commanding" type="button" :disabled="busy" @click="act('attack')">攻打</button>
           <button v-else type="button" :disabled="busy" @click="act('attack')">单人攻击</button>
           <button type="button" :disabled="busy" @click="act('open')">打开</button>
+          <button v-if="commanding && canSupply(city)" type="button" class="ghost" :disabled="busy" @click="supplyMorale">补士气</button>
         </div>
       </div>
       <CityLook
@@ -515,9 +589,11 @@ onUnmounted(() => {
         :asked="asked"
         :busy="busy"
         :together="commanding"
+        :clear="commanding"
         @close="lookOn = false"
         @page="sendOpen"
         @hit="hitPerson"
+        @clear="clearCity"
       />
     </div>
     <ul v-if="lines.length" class="desk-lines">

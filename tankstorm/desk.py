@@ -1274,6 +1274,41 @@ def _led_by(user_id):
     return int(row[0])
 
 
+def setup_own(user_id) -> dict:
+    """没编队时创建编队要用的区号、国家和国家列表。"""
+    who = _account_row(user_id) or {}
+    country = int(who.get("country") or 0)
+    return {
+        "region": int(who.get("region") or 0),
+        "country": country,
+        "country_name": citydb.country_name(country) if country else "",
+        "qq": bool(who.get("qq")),
+        "countries": _countries(),
+    }
+
+
+def create_own(user_id, country_id, name=_TEAM_NAME) -> str:
+    """当前登录号自己当指挥者创建编队。成功返回空字符串。"""
+    try:
+        user_id = int(user_id)
+    except (TypeError, ValueError):
+        return "没有这个账号"
+    if _active_row(user_id):
+        return "这个号已经在一支编队里"
+    who = _account_row(user_id)
+    if who and who["country"] and not country_id:
+        country_id = who["country"]
+    return create_team(user_id, country_id, name)
+
+
+def drop_own(user_id) -> str:
+    """指挥者解散自己的编队。成功返回空字符串。"""
+    team_id = _led_by(user_id)
+    if not team_id:
+        return "你不是编队的指挥者"
+    return drop_team(team_id)
+
+
 def invite_own(user_id, username) -> str:
     team_id = _led_by(user_id)
     if not team_id:

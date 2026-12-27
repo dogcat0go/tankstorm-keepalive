@@ -910,6 +910,17 @@ def _handler(config: dict):
                 from . import desk
                 _json(self, 200, desk.own_notice(user["id"]))
                 return
+            if path == "/api/desk/setup":
+                user = self._user()
+                if not user:
+                    _json(self, 401, {"error": "请先登录"})
+                    return
+                if not citydb.can_squad(user):
+                    _json(self, 403, {"error": "这个号不能用国战组队"})
+                    return
+                from . import desk
+                _json(self, 200, desk.setup_own(user["id"]))
+                return
             if path == "/api/desk/strategy":
                 user = self._user()
                 if not user:
@@ -1355,6 +1366,22 @@ def _handler(config: dict):
                         "ok": True, "login": "busy",
                         "modo_cards": int(saved.get("modo_cards") or 0),
                     })
+                elif path == "/api/desk/team":
+                    from . import desk
+                    if not citydb.can_squad(user):
+                        raise ValueError("这个号不能用国战组队")
+                    why = desk.create_own(user["id"], data.get("country_id"), data.get("name"))
+                    if why:
+                        raise ValueError(why)
+                    _json(self, 200, {"ok": True, "command": desk.command_of(user["id"])})
+                elif path == "/api/desk/drop":
+                    from . import desk
+                    if not citydb.can_squad(user):
+                        raise ValueError("这个号不能用国战组队")
+                    why = desk.drop_own(user["id"])
+                    if why:
+                        raise ValueError(why)
+                    _json(self, 200, {"ok": True, "command": desk.command_of(user["id"])})
                 elif path == "/api/desk/accept":
                     from . import desk
                     if not citydb.can_squad(user):
