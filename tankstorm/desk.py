@@ -414,6 +414,8 @@ def drop_team(team_id) -> str:
     for who in members:
         citydb.clear_desk(who["id"])
     citydb.clear_team_hits(team_id)
+    from . import desk_qr
+    desk_qr.forget_team(team_id)
     return ""
 
 
@@ -911,7 +913,10 @@ def _accounts() -> list:
     finally:
         conn.close()
     out = []
+    from . import desk_qr
     for uid, username, region, country, qq, cards, away in rows:
+        if desk_qr.is_guest(uid):
+            continue
         status = citydb.attack_status(int(uid))
         here = str(status.get("here") or "")
         here_id = int(here.split(" ", 1)[0]) if here.split(" ", 1)[0].isdigit() else 0
@@ -1488,6 +1493,9 @@ def set_task(team_id, state) -> str:
                 citydb.mark_attack_resume(who["id"])
         if note:
             citydb.note_desk_text(note, who["id"])
+    if state == "idle" and current in ("run", "pause"):
+        from . import desk_qr
+        desk_qr.release_after_task(team_id)
     return ""
 
 

@@ -832,7 +832,10 @@ def _handler(config: dict):
                     _json(self, 403, {"error": "只有管理员能用指挥测试"})
                     return
                 from . import desk
-                _json(self, 200, desk.snapshot())
+                from . import desk_qr
+                body = desk.snapshot()
+                body["qr_invite"] = desk_qr.allowed(user)
+                _json(self, 200, body)
                 return
             if path == "/api/admin/desk/hits":
                 user = self._user()
@@ -848,6 +851,48 @@ def _handler(config: dict):
                 _json(self, 200, citydb.list_desk_hits(
                     _one("team_id"), _one("page") or 1, _one("who"),
                     _one("result"), _one("q")))
+                return
+            if path == "/api/admin/desk/qr":
+                user = self._user()
+                if not user:
+                    _json(self, 401, {"error": "请先登录"})
+                    return
+                if not user.get("admin"):
+                    _json(self, 403, {"error": "只有管理员能用指挥测试"})
+                    return
+                from . import desk_qr
+                if not desk_qr.allowed(user):
+                    _json(self, 403, {"error": "扫码邀请需要高级pro"})
+                    return
+                q = parse_qs(urlparse(self.path).query)
+                _json(self, 200, desk_qr.view((q.get("team_id") or ["0"])[0]))
+                return
+            if path == "/api/admin/desk/qr-img":
+                user = self._user()
+                if not user:
+                    _json(self, 401, {"error": "请先登录"})
+                    return
+                if not user.get("admin"):
+                    _json(self, 403, {"error": "只有管理员能用指挥测试"})
+                    return
+                from . import desk_qr
+                if not desk_qr.allowed(user):
+                    _json(self, 403, {"error": "扫码邀请需要高级pro"})
+                    return
+                q = parse_qs(urlparse(self.path).query)
+                fp = desk_qr.qr_file(
+                    (q.get("team_id") or ["0"])[0], (q.get("slot") or ["0"])[0])
+                if not fp:
+                    self.send_error(404)
+                    return
+                with open(fp, "rb") as f:
+                    body = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
                 return
             if path == "/api/admin/desk/seats":
                 user = self._user()
@@ -1918,6 +1963,18 @@ def _handler(config: dict):
                     except OSError:
                         pass
                     _json(self, 200, _feature_view(note, admin=True))
+                elif path == "/api/admin/desk/qr":
+                    if not user.get("admin"):
+                        _json(self, 403, {"error": "只有管理员能用指挥测试"})
+                        return
+                    from . import desk_qr
+                    if not desk_qr.allowed(user):
+                        _json(self, 403, {"error": "扫码邀请需要高级pro"})
+                        return
+                    why = desk_qr.start(config, data.get("team_id"), data.get("slot"))
+                    if why:
+                        raise ValueError(why)
+                    _json(self, 200, desk_qr.view(data.get("team_id")))
                 elif path == "/api/admin/desk":
                     if not user.get("admin"):
                         _json(self, 403, {"error": "只有管理员能用指挥测试"})
@@ -1951,8 +2008,10 @@ def _handler(config: dict):
                         why = "没有这个操作"
                     if why:
                         raise ValueError(why)
+                    from . import desk_qr
                     body = desk.snapshot()
                     body["lines"] = lines
+                    body["qr_invite"] = desk_qr.allowed(user)
                     _json(self, 200, body)
                 else:
                     self.send_error(404)

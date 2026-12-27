@@ -459,6 +459,12 @@ img.scan-qr { width: 280px; }
 .desk-manage { margin: 0 0 16px; }
 .desk-manage .lock-row { margin-bottom: 10px; align-items: flex-end; }
 .desk-manage .squad { margin-bottom: 0; }
+.desk-qr { margin: 12px 0 0; }
+.desk-qr h3 { margin: 0 0 8px; font-size: 16px; }
+.desk-qr-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.desk-qr-slot { border: 1px solid #ddd; border-radius: 8px; padding: 10px; }
+.desk-qr-slot p { margin: 0 0 8px; }
+.desk-qr-slot img.qr { width: 180px; }
 .desk { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 16px; align-items: start; }
 .desk-map { position: relative; overflow: hidden; height: min(78vh, 920px); background: #f3efe6; border: 1px solid #d9d1c3; border-radius: 8px; touch-action: none; cursor: grab; user-select: none; }
 .desk-map.is-drag { cursor: grabbing; }
