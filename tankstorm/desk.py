@@ -33,6 +33,7 @@ _TEAM_NAME = "国战编队"
 _STRATEGY_MORALE = 500
 _STRATEGY_HOPS_MIN = 1
 _STRATEGY_HOPS_MAX = 2
+_CARD_CAP_MAX = 999
 _IDLE_END_MINUTES = 10
 _IDLE_END_SEC = _IDLE_END_MINUTES * 60
 _SQUAD_BUSY = "当前国战组队，正在进行"
@@ -1576,6 +1577,7 @@ def own_strategy(user_id) -> dict:
         hops = _STRATEGY_HOPS_MIN
     retreat_on = saved.get("retreat_mode") == "hops"
     morale_on = (not retreat_on) and int(saved.get("away_morale") or 0) > 0
+    from . import desk_fight
     return {
         "prio_officer": bool(saved.get("prio_officer")),
         "prio_vip": bool(saved.get("prio_vip")),
@@ -1584,6 +1586,7 @@ def own_strategy(user_id) -> dict:
         "retreat": retreat_on,
         "retreat_hops": hops,
         "away_morale": int(saved.get("away_morale") or 0),
+        "card_max": desk_fight.card_cap(user_id),
         "user_id": int(user_id),
     }
 
@@ -1631,14 +1634,27 @@ def save_strategy(user_id, data) -> str:
         hops = _STRATEGY_HOPS_MIN
     away = _STRATEGY_MORALE if morale_supply else 0
     mode = "hops" if retreat else "off"
+    cards = data.get("card_max", None)
+    if cards is not None and str(cards).strip() != "":
+        try:
+            n = int(str(cards).strip())
+        except (TypeError, ValueError, AttributeError):
+            return "恢复卡数量要是数字"
+        if n < 0 or n > _CARD_CAP_MAX:
+            return "恢复卡数量要是 0 到 999"
     why = citydb.set_clear_plan(
         user_id, saved.get("mode"), saved.get("page_from"), saved.get("page_to"),
         saved.get("priority"), saved.get("wait_min"), saved.get("scan_sec"),
         mode, hops, saved.get("retreat_city") or 0, saved.get("retreat_fail"),
         away, prio_vip, prio_officer, officer_only, saved.get("ap_card_line"))
-    if not why:
-        touch_user_op(user_id)
-    return why
+    if why:
+        return why
+    if cards is not None and str(cards).strip() != "":
+        why = citydb.set_attack_cards(user_id, cards)
+        if why:
+            return why
+    touch_user_op(user_id)
+    return ""
 
 
 def _countries() -> list:
