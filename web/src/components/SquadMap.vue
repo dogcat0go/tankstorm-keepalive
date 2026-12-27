@@ -11,6 +11,17 @@ const MAP_CITY_SLOP = 64;
 const MAP_POP_HALF_W = 160;
 const MAP_POP_HALF_H = 52;
 const MAP_REFRESH_MS = 2000;
+const OPEN_RETRY_MS = 1000;
+const OPEN_RETRY_MAX = 12;
+const LEAD_BUSY = "指挥者正在调动";
+const MAP_HIT_MIN = 28;
+const MAP_CITY_R = 5.5;
+const MAP_CAPITAL_R = 9;
+const MAP_HIT_PAD = 18;
+const MAP_NAME_CHAR_W = 8;
+const MAP_NAME_TOP = 24;
+const MAP_NAME_BOT = 12;
+const MAP_NAME_MID = 6;
 const CAPITAL_ID = 9101;
 const SUPPLY_HOME_SCALE = 1000;
 const SUPPLY_CAPITAL_OFFSET = 101;
@@ -105,7 +116,7 @@ function fill(id) {
 }
 
 function ringR(c, kind) {
-  const base = c.capital || c.id === CAPITAL_ID ? 9 : 5.5;
+  const base = c.capital || c.id === CAPITAL_ID ? MAP_CAPITAL_R : MAP_CITY_R;
   if (kind === "seat") return base + 6;
   return base + (seated.value[c.id] ? 12 : 6);
 }
@@ -241,40 +252,79 @@ function fingerSpan() {
   return { dist, x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
 }
 
+function holdPointers() {
+  if (!mapBox || !mapBox.setPointerCapture) return;
+  for (const id of fingers.keys()) {
+    try { mapBox.setPointerCapture(id); } catch (err) { /* 手指已经松开 */ }
+  }
+}
+
+function screenOf(m, x, y) {
+  return { x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f };
+}
+
 function cityAt(clientX, clientY) {
   const svg = mapSvg.value;
   const m = svg && svg.getScreenCTM && svg.getScreenCTM();
   if (!m) return null;
   const scale = Math.hypot(m.a, m.b) || 1;
-  let hit = null;
-  let best = Infinity;
+  let dotHit = null;
+  let dotD = Infinity;
+  let nameHit = null;
+  let nameD = Infinity;
   for (const c of view.value.cities || []) {
-    const dx = clientX - (m.a * c.x + m.c * c.y + m.e);
-    const dy = clientY - (m.b * c.x + m.d * c.y + m.f);
-    const r = Math.max(28, ((c.capital || c.id === CAPITAL_ID) ? 9 : 5.5) * scale + 18);
+    const dot = screenOf(m, c.x, c.y);
+    const dx = clientX - dot.x;
+    const dy = clientY - dot.y;
+    const r = Math.max(MAP_HIT_MIN, ((c.capital || c.id === CAPITAL_ID) ? MAP_CAPITAL_R : MAP_CITY_R) * scale + MAP_HIT_PAD);
     const dd = dx * dx + dy * dy;
-    if (dd <= r * r && dd < best) {
-      best = dd;
-      hit = c;
+    if (dd <= r * r && dd < dotD) {
+      dotD = dd;
+      dotHit = c;
+    }
+    const lab = screenOf(m, c.lx ?? c.x, c.ly ?? c.y);
+    const half = Math.max(MAP_HIT_MIN, String(c.name || "").length * MAP_NAME_CHAR_W);
+    if (Math.abs(clientX - lab.x) <= half && clientY >= lab.y - MAP_NAME_TOP && clientY <= lab.y + MAP_NAME_BOT) {
+      const nd = (clientX - lab.x) ** 2 + (clientY - (lab.y - MAP_NAME_MID)) ** 2;
+      if (nd < nameD) {
+        nameD = nd;
+        nameHit = c;
+      }
     }
   }
-  return hit;
+  return dotHit || nameHit;
+}
+
+function cityUnder(x, y) {
+  const el = document.elementFromPoint(x, y);
+  const node = el && el.closest ? el.closest("[data-city]") : null;
+  if (node) {
+    const id = Number(node.getAttribute("data-city"));
+    const found = (view.value.cities || []).find((c) => c.id === id);
+    if (found) return found;
+  }
+  return cityAt(x, y);
 }
 
 function onMapDown(e) {
   if (e.pointerType === "mouse" && e.button !== 0) return;
+  if (e.pointerType !== "mouse" && e.cancelable) e.preventDefault();
   fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   mapBox = e.currentTarget;
   const span = fingerSpan();
   if (span) {
     pinch = { dist: span.dist, zoom, x: span.x, y: span.y };
+    dragAt = null;
+    pressAt = null;
+    pressCity = null;
     dragMoved = true;
     mapDrag.value = true;
+    holdPointers();
   } else {
     dragMoved = false;
     dragAt = { x: e.clientX, y: e.clientY };
     pressAt = { x: e.clientX, y: e.clientY };
-    pressCity = cityAt(e.clientX, e.clientY);
+    pressCity = cityUnder(e.clientX, e.clientY);
   }
   if (pointing) return;
   pointing = true;
@@ -285,6 +335,7 @@ function onMapDown(e) {
 
 function onMapMove(e) {
   if (!fingers.has(e.pointerId)) return;
+  if (fingers.size >= 2) e.preventDefault();
   fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   const span = fingerSpan();
   if (span) {
@@ -296,6 +347,7 @@ function onMapMove(e) {
     wheelX = span.x;
     wheelY = span.y;
     pinchWant = Math.min(MAP_MAX_ZOOM, Math.max(MAP_MIN_ZOOM, pinch.zoom * (span.dist / pinch.dist)));
+    if (!dragMoved) holdPointers();
     dragMoved = true;
     mapDrag.value = true;
     scheduleCam();
@@ -309,6 +361,8 @@ function onMapMove(e) {
     if (dx * dx + dy * dy <= slop * slop) return;
     dragMoved = true;
     mapDrag.value = true;
+    holdPointers();
+    if (e.cancelable) e.preventDefault();
     dragAt = { x: e.clientX, y: e.clientY };
     return;
   }
@@ -323,13 +377,20 @@ function onMapUp(e) {
   else fingers.clear();
   if (fingers.size >= 2) return;
   pinch = null;
+  if (fingers.size === 1) {
+    const p = [...fingers.values()][0];
+    dragAt = { x: p.x, y: p.y };
+    dragMoved = true;
+    return;
+  }
   const start = pressAt;
   const aimed = pressCity;
   const x = e && e.clientX;
   const y = e && e.clientY;
+  const hasUp = !!(e && (x || y));
   const slop = aimed ? MAP_CITY_SLOP : MAP_TAP_SLOP;
   const tap = !!(e && e.type === "pointerup" && start && !dragMoved
-    && Math.hypot((x || start.x) - start.x, (y || start.y) - start.y) <= slop);
+    && (!hasUp || Math.hypot(x - start.x, y - start.y) <= slop));
   pressAt = null;
   pressCity = null;
   dragAt = null;
@@ -340,7 +401,7 @@ function onMapUp(e) {
   window.removeEventListener("pointerup", onMapUp);
   window.removeEventListener("pointercancel", onMapUp);
   if (!tap) return;
-  const found = aimed || cityAt(x, y) || cityAt(start.x, start.y);
+  const found = aimed || (hasUp && cityUnder(x, y)) || cityUnder(start.x, start.y);
   if (found) pick(found, e);
 }
 
@@ -413,12 +474,24 @@ async function sendOpen(page) {
     actOn.value = false;
     const body = { op: "open", city_id: city.value.id };
     if (page > 0) body.page = page;
-    const data = await postAct(body);
-    lines.value = data.lines || [];
+    let data = null;
+    for (let i = 0; i < OPEN_RETRY_MAX; i++) {
+      try {
+        data = await postAct(body);
+        break;
+      } catch (e) {
+        const busyLead = String(e.message || "").includes(LEAD_BUSY);
+        if (!busyLead || i === OPEN_RETRY_MAX - 1 || !lookOn.value) throw e;
+        await loadMap().catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, OPEN_RETRY_MS));
+        if (!lookOn.value) return;
+      }
+    }
+    lines.value = (data && data.lines) || [];
     await loadMap();
   } catch (e) {
-    lookOn.value = false;
     if (props.showErr) props.showErr(e.message);
+    await loadMap().catch(() => {});
   } finally {
     busy.value = false;
   }
@@ -550,7 +623,7 @@ onUnmounted(() => {
             class="desk-ring desk-ring-pick"
             :cx="c.x" :cy="c.y" :r="ringR(c, 'pick')" />
           <circle
-            :cx="c.x" :cy="c.y" :r="c.capital || c.id === CAPITAL_ID ? 9 : 5.5"
+            :cx="c.x" :cy="c.y" :r="c.capital || c.id === CAPITAL_ID ? MAP_CAPITAL_R : MAP_CITY_R"
             :fill="fill(c.owner)"
             :stroke="c.id === cityId ? '#1a1a1a' : '#fff'"
             :stroke-width="c.id === cityId ? 2.4 : 1">
