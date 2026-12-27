@@ -99,7 +99,10 @@ def start(config, team_id, slot) -> str:
     team_id = team["id"]
 
     def accept_uin(uin):
-        return refuse_uin(team_id, uin, lead_qq)
+        why = refuse_uin(team_id, uin, lead_qq)
+        if why:
+            _set_slot(team_id, slot, user_id, _STATE_WAIT, why)
+        return why
 
     def on_bound(uin):
         return join_after_scan(team_id, slot, user_id, uin)
@@ -355,8 +358,8 @@ def _slot_view(team_id, slot) -> dict:
     user_id = int(row["user_id"]) if row else 0
     qq = citydb.attack_qq_of(user_id) if user_id else ""
     path = citydb.page_login_path(user_id) if user_id else ""
-    ready = bool(path and os.path.isfile(path))
     state = row["state"] if row else ""
+    ready = bool(path and os.path.isfile(path) and state != _STATE_IN)
     note = row["note"] if row else ""
     if state == _STATE_IN:
         text = f"已加入 · QQ {qq}" if qq else "已加入"

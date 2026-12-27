@@ -75,7 +75,7 @@ onUnmounted(() => {
         <div v-for="slot in view.slots" :key="slot.slot" class="desk-qr-slot">
           <p>名额 {{ slot.slot }} · {{ slot.text }}</p>
           <p v-if="slot.note && slot.state !== 'in'" class="err">{{ slot.note }}</p>
-          <img v-if="qrSrc(slot)" class="qr" :src="qrSrc(slot)" alt="扫码邀请登录二维码" />
+          <img v-if="slot.state !== 'in' && qrSrc(slot)" class="qr" :src="qrSrc(slot)" alt="扫码邀请登录二维码" />
           <button
             v-if="slot.state !== 'in'"
             type="button"
