@@ -1087,13 +1087,13 @@ async function refreshAttacks() {
   storms.value = atk.storms || [];
   command.value = atk.command && atk.command.team_id ? atk.command : null;
   if (me.value) {
-    const next = { ...me.value, desk_test: !!atk.desk_test };
+    const next = { ...me.value, squad: !!atk.squad };
     if (typeof atk.storm_day === "number") next.storm_day = atk.storm_day;
     me.value = next;
-    if (!next.desk_test && tab.value === "squad") tab.value = homeTab();
+    if (!next.squad && tab.value === "squad") tab.value = homeTab();
   }
   proc.value = atk.process || null;
-  if (me.value && me.value.desk_test && !toolsOn.value && tab.value === "attack") tab.value = "squad";
+  if (me.value && me.value.squad && !toolsOn.value && tab.value === "attack") tab.value = "squad";
   const left = proc.value && proc.value.hold_left;
   holdUntil.value = left > 0 ? Date.now() + left * 1000 : 0;
   const wantQr = !!(proc.value && proc.value.qr);
@@ -1274,7 +1274,7 @@ function takeUser(user) {
   me.value = user;
   if (!user.base_war && (tab.value === "base" || tab.value === "activity")) tab.value = "attack";
   if (!user.watch && tab.value === "watch") tab.value = "attack";
-  if (!user.desk_test && tab.value === "squad") tab.value = "attack";
+  if (!user.squad && tab.value === "squad") tab.value = "attack";
   const look = user.look && !user.admin;
   if (!look && tab.value === "epage") tab.value = "attack";
   if (look && tab.value !== "watch" && tab.value !== "epage" && tab.value !== "profile" && tab.value !== "qq") tab.value = "epage";
@@ -1919,8 +1919,8 @@ onUnmounted(() => {
           <p v-for="it in floatJobs" :key="it.id">{{ it.lane === "base" ? "基地战" : "活动" }} {{ it.label }} {{ it.status }} <JobGain :detail="it.detail" /><button v-if="it.status === '排队' || it.status === '正在做'" type="button" class="ghost" @click="(it.lane === 'base' ? cancelBase(it) : cancelDaily(it)).catch((e) => showErr(e.message))">关停</button></p>
         </div>
       </div>
-      <el-menu v-if="toolsOn || lookAccount || (me && me.desk_test)" class="page-nav" mode="horizontal" :ellipsis="false" :default-active="sideOn ? '' : tab" :key="tab" aria-label="功能" @select="pickTab">
-        <el-menu-item v-if="!lookAccount && me && me.desk_test" index="squad">国战组队</el-menu-item>
+      <el-menu v-if="toolsOn || lookAccount || (me && me.squad)" class="page-nav" mode="horizontal" :ellipsis="false" :default-active="sideOn ? '' : tab" :key="tab" aria-label="功能" @select="pickTab">
+        <el-menu-item v-if="!lookAccount && me && me.squad" index="squad">国战组队</el-menu-item>
         <el-menu-item v-if="!lookAccount && toolsOn" index="attack">国战助手</el-menu-item>
         <el-menu-item v-if="!lookAccount && toolsOn" index="daily">日常任务</el-menu-item>
         <el-menu-item v-if="!lookAccount && toolsOn && me && me.base_war" index="base">基地战助手</el-menu-item>
@@ -2100,7 +2100,7 @@ onUnmounted(() => {
         :show-err="showErr"
       />
       <SquadPage
-        v-if="me && me.desk_test"
+        v-if="me && me.squad"
         v-show="tab === 'squad'"
         :squad="command"
         :busy="commandBusy"

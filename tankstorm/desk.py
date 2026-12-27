@@ -1419,7 +1419,7 @@ def set_accept(user_id, on) -> str:
 
 
 def own_strategy(user_id) -> dict:
-    """这个号自己的攻打策略。没开指挥测试也只读自己的。"""
+    """这个号自己的攻打策略。只读自己的。"""
     saved = citydb.clear_settings(user_id)
     hops = int(saved.get("retreat_hops") or _STRATEGY_HOPS_MIN)
     if hops < _STRATEGY_HOPS_MIN or hops > _STRATEGY_HOPS_MAX:
