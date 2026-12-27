@@ -596,7 +596,7 @@ def order(team_id, op, city_id, user_ids=None, page=0, uid="", actor_id=0, solo=
         return "没有这支编队", []
     if team["task"] == "pause":
         return "编队任务暂停着，先继续", []
-    if team["task"] != "run" and op != "open":
+    if team["task"] != "run" and op != "open" and not solo:
         return "先开始编队任务", []
     if op != "morale" and city_id <= 0:
         return "要选一座城", []
@@ -1197,7 +1197,7 @@ def member_act(user_id, op, city_id, page=0, uid="", solo=False) -> str:
         return "没有这支编队"
     if team["task"] == "pause":
         return "编队任务暂停着，先继续"
-    if team["task"] != "run" and op != "open":
+    if team["task"] != "run" and op != "open" and not (solo and uid):
         return "先开始编队任务"
     if city_id <= 0:
         return "要选一座城"
