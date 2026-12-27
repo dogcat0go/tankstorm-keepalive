@@ -5418,10 +5418,11 @@ def clear_desk_run(user_id: int = 0) -> None:
         _delete_signal(_desk_run_name(user_id))
 
 
-def request_desk(user_id: int, op: str, city_id=0, page=0, uid="", source="lead") -> str:
+def request_desk(user_id: int, op: str, city_id=0, page=0, uid="", source="lead", again=False) -> str:
     """给这条攻打线程排一条指挥。成功返回空字符串。打开城市时可指定页，从 0 起。攻打时可指定 UID。
 
     source 为 self 时是队员自己操作，低于指挥者。指挥者再排一条会换掉队员自己的，并留下一次提示。
+    again 为真时，这一次单人进攻跳过战败库拦截。
     """
     user_id = int(user_id or 0)
     op = str(op or "")
@@ -5485,6 +5486,10 @@ def request_desk(user_id: int, op: str, city_id=0, page=0, uid="", source="lead"
         mark = f"{op}:{cid}"
     _upsert_signal(_mark_name("desk", user_id), mark)
     _upsert_signal(_desk_src_name(user_id), source)
+    if again and op == "attack" and uid:
+        _upsert_signal(_mark_name("deskagain", user_id), uid)
+    else:
+        _delete_signal(_mark_name("deskagain", user_id))
     note_desk_text(note, user_id)
     poke_attack(user_id)
     return ""
@@ -5496,6 +5501,7 @@ def clear_desk(user_id: int) -> None:
     if user_id:
         _delete_signal(_mark_name("desk", user_id))
         _delete_signal(_desk_src_name(user_id))
+        _delete_signal(_mark_name("deskagain", user_id))
 
 
 def desk_pending(user_id: int = 0) -> tuple:
@@ -5518,10 +5524,18 @@ def take_desk() -> tuple:
     if not op:
         return "", 0, 0, ""
     src = desk_order_source(user_id) or "lead"
+    again = _signal_value(_mark_name("deskagain", user_id)).strip()
     _delete_signal(_mark_name("desk", user_id))
     _delete_signal(_desk_src_name(user_id))
+    _delete_signal(_mark_name("deskagain", user_id))
     _upsert_signal(_desk_run_name(user_id), src)
+    _attack_local.desk_again = again if again and again == uid else ""
     return op, cid, page, uid
+
+
+def desk_again_uid() -> str:
+    """这一次领走的指挥是否要跳过战败库。没有则空。"""
+    return str(getattr(_attack_local, "desk_again", "") or "").strip()
 
 
 def restore_desk(op: str, city_id: int, page: int = 0, uid: str = "") -> None:
@@ -5549,6 +5563,9 @@ def restore_desk(op: str, city_id: int, page: int = 0, uid: str = "") -> None:
     else:
         mark = f"{op}:{cid}"
     _upsert_signal(_mark_name("desk", user_id), mark)
+    again = desk_again_uid()
+    if again and again == uid:
+        _upsert_signal(_mark_name("deskagain", user_id), again)
     mark_attack_resume(user_id)
 
 
@@ -9977,6 +9994,15 @@ def failed_names() -> dict:
     return names
 
 
+def ignore_fail_once(uid) -> None:
+    """这一次攻打断开战败库拦截。打完要清掉。"""
+    _attack_local.ignore_fail = str(uid or "").strip()
+
+
+def clear_ignore_fail() -> None:
+    _attack_local.ignore_fail = ""
+
+
 def same_failed(uid, live_name, names=None) -> bool:
     """这个现场的人是不是战败表里的那一个。
 
@@ -9984,6 +10010,8 @@ def same_failed(uid, live_name, names=None) -> bool:
     """
     uid = str(uid or "").strip()
     if not uid:
+        return False
+    if uid == str(getattr(_attack_local, "ignore_fail", "") or "").strip():
         return False
     if names is None:
         names = failed_names()

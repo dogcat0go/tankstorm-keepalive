@@ -494,8 +494,27 @@ async function hitPerson(p, together) {
     return;
   }
   const who = p.name || p.uid;
-  const how = together ? "编队里还在的人一起进攻" : "用当前登录的这个号自己打";
-  if (!window.confirm(`${how} ${who}？`)) return;
+  let again = false;
+  if (!commanding.value && !together) {
+    try {
+      const r = await fetch("/api/atk-fail", { credentials: "same-origin" });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || "请求失败");
+      const failed = (data.items || []).some((it) => String(it.uid) === String(p.uid));
+      if (failed) {
+        if (!window.confirm(`对方 ${who} 在战败库，是否继续进攻？`)) return;
+        again = true;
+      } else if (!window.confirm(`用当前登录的这个号自己打 ${who}？`)) {
+        return;
+      }
+    } catch (e) {
+      if (props.showErr) props.showErr(e.message);
+      return;
+    }
+  } else {
+    const how = together ? "编队里还在的人一起进攻" : "用当前登录的这个号自己打";
+    if (!window.confirm(`${how} ${who}？`)) return;
+  }
   busy.value = true;
   try {
     const data = await postAct({
@@ -503,6 +522,7 @@ async function hitPerson(p, together) {
       city_id: city.value.id,
       uid: String(p.uid),
       solo: !together,
+      again,
     });
     lines.value = data.lines || [];
     await loadMap();

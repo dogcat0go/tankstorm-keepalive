@@ -729,7 +729,7 @@ def _run_attack(rec, sock, config, beater, city, country_war):
     _note_here(out)
 
 
-def _run_clear(rec, sock, config, beater, city, uid=""):
+def _run_clear(rec, sock, config, beater, city, uid="", again=False):
     user_id = citydb.attack_context_user()
     uid = str(uid or "").strip()
     label = _label(city)
@@ -754,7 +754,12 @@ def _run_clear(rec, sock, config, beater, city, uid=""):
         return
     citydb.note_desk_text(f"正在攻打 {label} 的 {uid}" if uid else f"正在清城 {label}")
     from . import socket_keepalive
-    socket_keepalive._fight_claimed(rec, sock, config, beater, job)
+    if again and uid:
+        citydb.ignore_fail_once(uid)
+    try:
+        socket_keepalive._fight_claimed(rec, sock, config, beater, job)
+    finally:
+        citydb.clear_ignore_fail()
 
 
 def _open_city(rec, sock, config, city, country_war, page=0):
@@ -819,7 +824,7 @@ def _open_city(rec, sock, config, city, country_war, page=0):
     citydb.note_desk_text(f"打开 {label}：{note}")
 
 
-def run_command(rec, sock, config, beater, op: str, city: int, page: int = 0, uid: str = "") -> None:
+def run_command(rec, sock, config, beater, op: str, city: int, page: int = 0, uid: str = "", again=False) -> None:
     """攻打线程已经领走的一条指挥。连接断了照旧把 OSError 抛出去。"""
     from . import country_war
 
@@ -839,7 +844,7 @@ def run_command(rec, sock, config, beater, op: str, city: int, page: int = 0, ui
         elif op == "open":
             _open_city(rec, sock, config, city, country_war, page)
         elif op == "attack" and uid:
-            _run_clear(rec, sock, config, beater, city, uid)
+            _run_clear(rec, sock, config, beater, city, uid, again)
         elif op == "attack":
             _run_attack(rec, sock, config, beater, city, country_war)
         elif op == "clear":
@@ -1164,7 +1169,7 @@ def lead_command(user_id, op, city_id, user_ids=None, page=0, uid="", solo=False
     return order(team_id, op, city_id, user_ids, page, uid, user_id, solo)
 
 
-def member_act(user_id, op, city_id, page=0, uid="", solo=False) -> str:
+def member_act(user_id, op, city_id, page=0, uid="", solo=False, again=False) -> str:
     """队员自己移动、打开城市或单人攻击。低于指挥者。成功返回空字符串。"""
     op = str(op or "")
     uid = str(uid or "").strip()
@@ -1205,7 +1210,7 @@ def member_act(user_id, op, city_id, page=0, uid="", solo=False) -> str:
         owner = int((citydb.city_map().get(city_id) or {}).get("owner") or 0)
         if owner == int(team["country_id"]):
             return "这是己方城市"
-    why = citydb.request_desk(user_id, op, city_id, page, uid, "self")
+    why = citydb.request_desk(user_id, op, city_id, page, uid, "self", bool(again) and bool(solo) and bool(uid))
     if not why:
         touch_team_op(int(row[0]))
     return why
