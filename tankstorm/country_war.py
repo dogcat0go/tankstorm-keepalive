@@ -2523,11 +2523,32 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                     return "break"
                 return "continue"
             if one.get("不在名单") and not one.get("成功") and not one.get("击退"):
-                seen.discard(uid)
-                left_city.add(uid)
-                log.info("[打人] %s 不在当前页，先跳过，重读后再打",
-                         one.get("名字") or p.get("name") or uid)
-                return "gone"
+                moved = None if officer_only else _find_moved(uid, page)
+                if moved == "halt":
+                    return "break"
+                if moved:
+                    page, p = moved
+                    one = attack_player(
+                        rec, sock, config, uid, times=0, sweep=sweep,
+                        city_id=city_id,
+                        country=int(owner or used_country or 0),
+                        beat=beat, card_used=out["用卡"], until_down=True,
+                        disp_name=p.get("name") or "", last_act=last_act,
+                        page=page, cd_until=cd_until, cd_sec=cd_sec,
+                        on_wait=None,
+                        seek=officer_only)
+                    if one.get("last_act"):
+                        last_act = one["last_act"]
+                    if one.get("cd_until"):
+                        cd_until = one["cd_until"]
+                    if one.get("cd_sec"):
+                        cd_sec = one["cd_sec"]
+                if one.get("不在名单") and not one.get("成功") and not one.get("击退"):
+                    seen.discard(uid)
+                    left_city.add(uid)
+                    log.info("[打人] %s 已不在这座城，跳过",
+                             one.get("名字") or p.get("name") or uid)
+                    return "continue"
             out["用卡"] += one.get("用卡") or 0
             out["打过"] += 1
             if one.get("成功"):
@@ -2709,6 +2730,30 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                 if kind != "ok":
                     failed = True
             return result
+
+        def _find_moved(uid, page):
+            """当前页没有这个人。先重读第 1 页，再在这座城里翻页找。
+
+            找到返回 (页码, 玩家)。整座城都没有返回 None。该停手时写入停止原因。
+            """
+            kind, batch = _pull(CITY_FIRST_PAGE, False)
+            if kind == "ok":
+                hit = _listed_user(batch, uid)
+                if hit is not None:
+                    log.info("[打人] %s 换到第 1 页，继续打",
+                             hit.get("name") or uid)
+                    return CITY_FIRST_PAGE, hit
+            found_at = _turn_pages_for(
+                sock, rec, owner or used_country, city_id, uid, page, total)
+            if isinstance(found_at, tuple) and found_at and found_at[0] == "halt":
+                out["停止原因"] = found_at[1] or "已手动关停"
+                return "halt"
+            if found_at:
+                pg, hit, _own = found_at
+                log.info("[打人] %s 换到第 %d 页，继续打",
+                         (hit or {}).get("name") or uid, pg)
+                return pg, hit
+            return None
 
         def _absorb(pg, kind, batch, found, known, last_box):
             nonlocal city_tail
@@ -3012,6 +3057,9 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                         uid = str(p.get("uid") or "").strip()
                         if uid in left_city:
                             continue
+                        if (officer_only and not clear_officer(p)
+                                and not _threat(p)):
+                            continue
                         if _strike(page, p) == "break":
                             break
                     if out["停止原因"]:
@@ -3023,6 +3071,9 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                         for p in batch1 or []:
                             uid = str(p.get("uid") or "").strip()
                             if not uid or uid == me:
+                                continue
+                            if (officer_only and not clear_officer(p)
+                                    and not _threat(p)):
                                 continue
                             left_city.discard(uid)
                             if _strike(CITY_FIRST_PAGE, p) == "break":
