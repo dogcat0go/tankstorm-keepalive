@@ -2139,6 +2139,7 @@ def _fight_claimed(rec, sock, config, beater, job, from_chain=False) -> dict:
     prev = citydb.current_lane()
     _enter_war()
     citydb.set_lane("war")
+    citydb.note_fight_busy(True)
     try:
         try:
             with daily.lane_hold():
@@ -2152,6 +2153,7 @@ def _fight_claimed(rec, sock, config, beater, job, from_chain=False) -> dict:
                 log.info("订单 %s 先放回排队，当前这项已停下", job["id"])
             raise
     finally:
+        citydb.note_fight_busy(False)
         outermost = _leave_war()
         try:
             if outermost:
@@ -3365,7 +3367,7 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
         except sqlite3.Error:
             log.info("到点的空城订单没改回排队", exc_info=True)
             return False
-        if _war_depth() or getattr(_sched_local, "pumping", False):
+        if _war_depth() or citydb.fight_busy() or getattr(_sched_local, "pumping", False):
             return False
         left = daily.soonest_wait()
         if left is not None and left < _PUMP_MIN:
@@ -3398,6 +3400,8 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
     prev_pump = daily.bind_idle_pump(_pump)
     prev_recv = daily.bind_on_recv(
         lambda data: _reply_online(sock, spec, ctx, data))
+    from . import desk
+    prev_fight_io = desk.bind_fight_io(rec, sock, config)
     pending = True
     try:
         while not stop.is_set():
@@ -3536,6 +3540,10 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
         daily.bind_rec(prev_rec)
         daily.bind_sock(prev_sock)
         daily.bind_stop(prev_stop)
+        if prev_fight_io:
+            desk.bind_fight_io(*prev_fight_io)
+        else:
+            desk.bind_fight_io(None, None, None)
 
 
 def _connect_attack_orders(qq, config) -> int:

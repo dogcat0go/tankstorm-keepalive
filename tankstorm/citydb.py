@@ -5397,6 +5397,34 @@ def _desk_from_run_name(user_id: int) -> str:
     return _mark_name("desk_from_run", user_id)
 
 
+def _fight_busy_name(user_id: int) -> str:
+    return _mark_name("fightbusy", user_id)
+
+
+def note_fight_busy(on: bool) -> None:
+    """这条攻打线程正在进攻。地图攻打不写 phase=running，打开提示靠这个判断。"""
+    depth = int(getattr(_attack_local, "fight_busy", 0) or 0)
+    if on:
+        depth += 1
+    else:
+        depth = max(0, depth - 1)
+    _attack_local.fight_busy = depth
+    user_id = int(attack_context_user() or 0)
+    name = _fight_busy_name(user_id)
+    if depth:
+        _upsert_signal(name, "1")
+    else:
+        _delete_signal(name)
+
+
+def fight_busy(user_id: int = 0) -> bool:
+    """这个登录账号的攻打 QQ 正在进攻。没有则假。"""
+    user_id = int(user_id or attack_context_user() or 0)
+    if not user_id:
+        return False
+    return _signal_value(_fight_busy_name(user_id)).strip() == "1"
+
+
 def desk_order_source(user_id: int = 0) -> str:
     """还没领走的指挥是谁排的。lead 是指挥者，self 是队员自己。没有则空。"""
     user_id = int(user_id or 0)
@@ -5497,7 +5525,10 @@ def request_desk(user_id: int, op: str, city_id=0, page=0, uid="", source="lead"
         where = f"{where} 第 {page + 1} 页"
     if uid:
         where = f"{where} 的 {uid}"
-    if status.get("phase") == "running":
+    fighting = fight_busy(user_id) or status.get("phase") == "running"
+    if op == "open" and fighting:
+        note = f"等冷却后{where}"
+    elif fighting:
         note = f"打完这一单就{where}"
     else:
         note = f"开始{where}"
@@ -5543,6 +5574,31 @@ def desk_pending(user_id: int = 0) -> tuple:
 def desk_waiting(user_id: int = 0) -> bool:
     op, _city, _page, _uid = desk_pending(user_id)
     return bool(op)
+
+
+def take_open_desk() -> tuple:
+    """冷却里只领打开。没有打开返回 (0, 0)。不改正在做的那条指挥。"""
+    user_id = attack_context_user()
+    op, cid, page, _uid = desk_pending(user_id)
+    if op != "open" or cid <= 0:
+        return 0, 0
+    had_run = bool(desk_running_source(user_id))
+    src = desk_order_source(user_id) or "lead"
+    _delete_signal(_mark_name("desk", user_id))
+    _delete_signal(_desk_src_name(user_id))
+    _delete_signal(_mark_name("deskagain", user_id))
+    _delete_signal(_desk_from_run_name(user_id))
+    if not had_run:
+        _upsert_signal(_desk_run_name(user_id), src)
+        _attack_local.open_claimed_run = True
+    return cid, page
+
+
+def release_open_desk() -> None:
+    """冷却里插入的打开做完。若领走时没有别的指挥在做，清掉这次占用。"""
+    if getattr(_attack_local, "open_claimed_run", False):
+        _attack_local.open_claimed_run = False
+        clear_desk_run()
 
 
 def take_desk() -> tuple:

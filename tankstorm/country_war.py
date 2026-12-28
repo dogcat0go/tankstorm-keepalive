@@ -206,15 +206,24 @@ def _peek_here(sock, rec, country) -> None:
     _note_here_from(data)
 
 
-def _nap_here(sock, rec, country, wait):
-    """冷却仍在原定时刻结束。每隔约 2 秒，来得及就读一次所在城市。"""
+def _nap_here(sock, rec, country, wait, open_ok=False):
+    """冷却仍在原定时刻结束。每隔约 2 秒，来得及就读一次所在城市。
+
+    open_ok 为真时，这是进攻冷却，空档里可以插入打开城市。走路冷却不插。
+    """
     deadline = time.time() + max(0.0, float(wait or 0))
     while True:
+        if open_ok:
+            from . import desk
+            desk.open_on_cooldown()
         left = deadline - time.time()
         if left <= 0.05:
             return True
         if left < 2.4:
             _nap(left)
+            if open_ok:
+                from . import desk
+                desk.open_on_cooldown()
             return True
         _nap(2.0)
         if deadline - time.time() < 1.3:
@@ -742,7 +751,7 @@ def _loop(rec, sock, rounds, country, npc_country, npc_city, cooldown, out,
     from . import citydb
 
     def _cool(wait):
-        return _nap_here(sock, rec, country, wait)
+        return _nap_here(sock, rec, country, wait, open_ok=True)
 
     for i in range(1, rounds + 1):
         stopped = _manual_stop()
@@ -845,6 +854,9 @@ def _loop(rec, sock, rounds, country, npc_country, npc_city, cooldown, out,
         # 没有则用学到的秒数；ret=21 不带剩余秒，1 秒后再打。
         _sleep_cd(last_act, out.get("cd_until"),
                   out.get("cd_sec") or cooldown, "国战", on_wait=_cool)
+        if last_act:
+            from . import desk
+            desk.open_on_cooldown()
         prev_act = last_act
         since = _send(sock, rec, act, country=npc_country, city=npc_city,
                       atk=target)
@@ -2021,7 +2033,7 @@ def _attack_player(rec, sock, my, uid, times, act, name, cost, cooldown, out,
     sought = False
 
     def _cool(wait):
-        return _nap_here(sock, rec, my, wait)
+        return _nap_here(sock, rec, my, wait, open_ok=True)
 
     for i in range(1, cap + 1):
         stopped = _manual_stop()
@@ -2121,6 +2133,9 @@ def _attack_player(rec, sock, my, uid, times, act, name, cost, cooldown, out,
                      out.get("cd_sec") or cooldown, "打人",
                      on_wait=on_wait or _cool) is False:
             break
+        if last_act:
+            from . import desk
+            desk.open_on_cooldown()
         prev_act = last_act
         since = _send(sock, rec, act, country=owner, city=city, atk=uid)
         sent_at = time.time()

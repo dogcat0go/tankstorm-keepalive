@@ -16,10 +16,13 @@
 """
 
 import math
+import threading
 import time
 from datetime import datetime, timezone
 
 from . import citydb
+
+_fight_io = threading.local()
 
 _OPS = {
     "move": "移动",
@@ -712,6 +715,50 @@ def _run_attack(rec, sock, config, beater, city, country_war):
 def _run_clear(rec, sock, config, beater, city, uid="", again=False):
     from . import desk_fight
     desk_fight.run_clear(rec, sock, config, beater, city, uid, again)
+
+
+def bind_fight_io(rec, sock, config):
+    """进攻线程带上当前连接。冷却里插入打开时用。返回换之前的。"""
+    prev = getattr(_fight_io, "ctx", None)
+    _fight_io.ctx = None if rec is None else (rec, sock, config)
+    return prev
+
+
+def open_on_cooldown() -> bool:
+    """进攻冷却里插入打开。只做还没领走的 open，做完回到原来的进攻。
+
+    同一账号连续点开时，后一次盖掉还没执行的前一次。正在打开时又来了新的，
+    回到进攻前先做最新的那一次。移动、攻打、清城仍留在信号上。
+    """
+    ctx = getattr(_fight_io, "ctx", None)
+    if not ctx:
+        return False
+    rec, sock, config = ctx
+    from . import country_war
+
+    opened = False
+    try:
+        while True:
+            op, _city, _page, _uid = citydb.desk_pending()
+            if op != "open":
+                break
+            if citydb.fight_hold() or country_war._manual_stop():
+                break
+            city, page = citydb.take_open_desk()
+            if city <= 0:
+                break
+            try:
+                _open_city(rec, sock, config, city, country_war, page)
+            except OSError:
+                citydb.restore_desk("open", city, page)
+                raise
+            except Exception:
+                citydb.note_desk_text(f"{city} 打开失败")
+                break
+            opened = True
+    finally:
+        citydb.release_open_desk()
+    return opened
 
 
 def _open_city(rec, sock, config, city, country_war, page=0):
