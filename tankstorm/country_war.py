@@ -63,6 +63,7 @@ WAIT_BTL = 2.0       # 战报超时，超时打下一次
 PAGE_BURST = 10      # 一次先发出的页数。清城扫完再分析，扫描号扫完再入库
 CITY_PAGE_SIZE = 15  # 城里名单每页人数。芝加哥实测约 6000 人、每页 15 条
 CITY_MAX_PAGES = 2000
+CITY_FIRST_PAGE = 0  # 城里名单第 1 页，页码从 0 起算。打完当前页后重读这一页
 
 # countryData 里这几个字段的含义由抓包的数量关系确定
 F_POWER = "countryData.field13"     # 行动力
@@ -1920,7 +1921,7 @@ def attack_player(rec, sock, config: dict, uid, times: int = 1,
            "城市": int(city_id or 0), "国家": int(country or 0),
            "动作": name, "用卡": 0, "cd_sec": cooldown,
            "cd_until": float(cd_until or 0),
-           "_cd_hold": 8 if learned else 0}
+           "_cd_hold": 8 if learned else 0, "不在名单": False}
 
     info = citydb.find_player(uid)
     if info:
@@ -2106,6 +2107,7 @@ def _attack_player(rec, sock, my, uid, times, act, name, cost, cooldown, out,
         if p is not None:
             citydb.note_current_enemy(who or out.get("名字") or "", p.get("morale"))
         if p is None:
+            out["不在名单"] = True
             if out["成功"]:
                 out["击退"] = True
                 log.info("[打人] %s 已不在本页，视为击退", who)
@@ -2445,6 +2447,7 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
             name = str((p or {}).get("name") or "").strip()
             return bool(uid and uid in threat_uids) or bool(name and name in threat_names)
         seen = set()
+        left_city = set()
         last_act = 0.0
         cd_until = 0.0
         cd_sec = float(_CD_GEARS[0])
@@ -2519,6 +2522,12 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                     out["停止原因"] = f"{city_id} {cname} 有 {who} 挡路，路径不通"
                     return "break"
                 return "continue"
+            if one.get("不在名单") and not one.get("成功") and not one.get("击退"):
+                seen.discard(uid)
+                left_city.add(uid)
+                log.info("[打人] %s 不在当前页，先跳过，重读后再打",
+                         one.get("名字") or p.get("name") or uid)
+                return "gone"
             out["用卡"] += one.get("用卡") or 0
             out["打过"] += 1
             if one.get("成功"):
@@ -2715,7 +2724,14 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
             officers = 0
             for p in batch:
                 uid = str(p.get("uid") or "").strip()
-                if not uid or uid == me or uid in known:
+                if not uid or uid == me:
+                    continue
+                if uid in known:
+                    for i, (_old_pg, old) in enumerate(found):
+                        if str((old or {}).get("uid") or "").strip() == uid:
+                            found[i] = (pg, p)
+                            break
+                    left_city.discard(uid)
                     continue
                 known.add(uid)
                 if officer_only and clear_officer(p):
@@ -2868,6 +2884,42 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                          at, last_box[0])
                 return True
 
+            def _touch_found(pg, batch):
+                for p in batch or []:
+                    uid = str((p or {}).get("uid") or "").strip()
+                    if not uid or uid == me:
+                        continue
+                    left_city.discard(uid)
+                    hit = False
+                    for i, (_old_pg, old) in enumerate(found):
+                        if str((old or {}).get("uid") or "").strip() == uid:
+                            found[i] = (pg, p)
+                            hit = True
+                            break
+                    if not hit:
+                        known.add(uid)
+                        found.append((pg, p))
+
+            def _reread_first_page():
+                kind, batch = _pull(CITY_FIRST_PAGE, False)
+                if kind != "ok":
+                    log.info("[打人] 这一页打完，重新读取第 1 页没读到名单")
+                    return []
+                batch = batch or []
+                _touch_found(CITY_FIRST_PAGE, batch)
+                log.info("[打人] 这一页打完，重新读取第 1 页，现场 %d 人", len(batch))
+                return batch
+
+            def _fight_one(page, player):
+                who = str((player or {}).get("uid") or "").strip()
+                if clear_officer(player) and who not in (priority or {}):
+                    log.info("[打人] %s 是官员，专门打",
+                             (player or {}).get("name") or who)
+                got = _strike(page, player, rescan=False)
+                if got == "gone":
+                    return "continue"
+                return got
+
             scan_halt = False
             if not officer_only:
                 log.info("[打人] 优先先扫第 %d–%d 页，再清整座城",
@@ -2878,14 +2930,24 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                         scan_halt = True
                         break
 
+            fighting_page = None
+            fought_page = False
             while not out["停止原因"] and not scan_halt:
                 for _page, p in found:
                     if _threat(p):
                         mark = str((p or {}).get("uid") or "").strip()
                         if mark:
                             priority[mark] = -1
-                nxt = next_clear_target(found, priority, seen, me, prefer)
+                nxt = next_clear_target(
+                    found, priority, seen | left_city, me, prefer)
                 if nxt is None:
+                    if fought_page:
+                        _reread_first_page()
+                        fought_page = False
+                        fighting_page = None
+                        if next_clear_target(
+                                found, priority, seen | left_city, me, prefer):
+                            continue
                     if city_done:
                         if (not officer_only and not held_stop
                                 and _take_rest()):
@@ -2901,12 +2963,15 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                     if status in ("stop", "soft"):
                         break
                     continue
-                who = str((nxt[1] or {}).get("uid") or "").strip()
-                if clear_officer(nxt[1]) and who not in (priority or {}):
-                    log.info("[打人] %s 是官员，专门打",
-                             (nxt[1] or {}).get("name") or who)
-                if _strike(nxt[0], nxt[1], rescan=False) == "break":
+                if fought_page and fighting_page is not None and nxt[0] != fighting_page:
+                    _reread_first_page()
+                    fought_page = False
+                    fighting_page = None
+                    continue
+                if _fight_one(nxt[0], nxt[1]) == "break":
                     break
+                fighting_page = nxt[0]
+                fought_page = True
             scanned = found
             if held_stop and not out["停止原因"]:
                 out["停止原因"] = held_stop
@@ -2931,6 +2996,9 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                     for p in batch:
                         if not _threat(p):
                             continue
+                        uid = str(p.get("uid") or "").strip()
+                        if uid in left_city:
+                            continue
                         if _strike(pg, p) == "break":
                             break
                     if out["停止原因"]:
@@ -2941,10 +3009,26 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                     if kind != "ok":
                         break
                     for p in sorted(batch, key=lambda p: 0 if _threat(p) else 1):
+                        uid = str(p.get("uid") or "").strip()
+                        if uid in left_city:
+                            continue
                         if _strike(page, p) == "break":
                             break
                     if out["停止原因"]:
                         break
+                    kind1, batch1 = _pull(CITY_FIRST_PAGE, False)
+                    if kind1 == "ok":
+                        log.info("[打人] 这一页打完，重新读取第 1 页，现场 %d 人",
+                                 len(batch1 or []))
+                        for p in batch1 or []:
+                            uid = str(p.get("uid") or "").strip()
+                            if not uid or uid == me:
+                                continue
+                            left_city.discard(uid)
+                            if _strike(CITY_FIRST_PAGE, p) == "break":
+                                break
+                        if out["停止原因"]:
+                            break
                     if total is not None:
                         max_pages = min(2000, max(page + 2,
                                                   (int(total) + page_size - 1)
