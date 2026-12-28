@@ -27,6 +27,8 @@ from .wargame_battle import clean as _clean_wargame_battle
 log = get_logger()
 
 DB_FILE = user_path("city_players.db")
+CLEAR_PRIO_PAGE_FROM = 1  # 优先攻打扫页默认从第 1 页起，页码从 1 起算
+CLEAR_PRIO_PAGE_TO = 5    # 优先攻打默认先扫前 5 页
 
 # 文件名带版本日期，游戏改版后从 config_*.xml 的 countryCity / countryName 更新。
 _CDN = "https://redwar-cdn.sincetimes.com/100616028/res/20120522/config/"
@@ -3466,7 +3468,7 @@ def set_clear_plan(user_id: int, mode, page_from, page_to, priority,
                    retreat_city=0, retreat_fail=False, away_morale=100,
                    prio_vip=False, prio_officer=False, officer_only=False,
                    ap_card_line=500) -> str:
-    """清城高级配置。前 5 页，或一个页码范围。优先 UID 最多 50 个。
+    """清城高级配置。优先攻打默认先扫前 5 页，或一个页码范围。优先 UID 最多 50 个。
 
     wait_min 是空城后再打的分钟。0 表示空了就结束。
     scan_sec 不再使用，保存时记成 0。清城一次扫 10 页，扫完再分析。
@@ -3477,16 +3479,16 @@ def set_clear_plan(user_id: int, mode, page_from, page_to, priority,
     """
     mode = str(mode or "head").strip()
     if mode not in ("head", "range"):
-        return "清城扫页要选前5页或指定范围"
+        return "优先扫页要选前5页或指定范围"
     try:
-        start = int(str(page_from if page_from is not None else "1").strip() or "1")
-        end = int(str(page_to if page_to is not None else "5").strip() or "5")
+        start = int(str(page_from if page_from is not None else str(CLEAR_PRIO_PAGE_FROM)).strip() or str(CLEAR_PRIO_PAGE_FROM))
+        end = int(str(page_to if page_to is not None else str(CLEAR_PRIO_PAGE_TO)).strip() or str(CLEAR_PRIO_PAGE_TO))
     except (TypeError, ValueError, AttributeError):
         return "页码要是数字"
     if mode == "range" and (start < 1 or end < start or end > 200):
         return "页码范围要是 1 到 200，结束不能小于开始"
     if start < 1 or end < start or end > 200:
-        start, end = 1, 5
+        start, end = CLEAR_PRIO_PAGE_FROM, CLEAR_PRIO_PAGE_TO
     items = priority if isinstance(priority, list) else []
     if len(items) > 50:
         return "优先 UID 最多 50 个"
@@ -3555,8 +3557,9 @@ def set_clear_plan(user_id: int, mode, page_from, page_to, priority,
 
 
 def clear_settings(user_id: int = 0) -> dict:
-    """这个登录账号的清城扫页和优先 UID。名单按优先级、再按添加顺序。"""
-    mode, start, end, wait, scan, away, ap_line = "head", 1, 5, 0, 0, 100, 500
+    """这个登录账号的优先扫页和优先 UID。名单按优先级、再按添加顺序。"""
+    mode, start, end, wait, scan, away, ap_line = (
+        "head", CLEAR_PRIO_PAGE_FROM, CLEAR_PRIO_PAGE_TO, 0, 0, 100, 500)
     back_mode, back_hops, back_city, back_fail = "off", 3, 0, False
     prio_vip, prio_officer, officer_only = False, False, False
     rows = []
@@ -3726,8 +3729,8 @@ def schedule_empty_order(order_id: int, minutes: int, beats=None, stuck=False,
                          cleared=False, note="") -> bool:
     """同一条清城订单过这么多分钟再排队。已经不在打的返回 False。
 
-    stuck 为真表示城里还留着打不过的人。cleared 为真表示这几页已经打完。
-    两者都不是时，是这几页没人。note 是这一轮后退的说明，接到倒计时后面。
+    stuck 为真表示城里还留着打不过的人。cleared 为真表示这座城已经打完。
+    两者都不是时，是这座城没人。note 是这一轮后退的说明，接到倒计时后面。
     """
     minutes = int(minutes or 0)
     if minutes <= 0:
@@ -3737,7 +3740,7 @@ def schedule_empty_order(order_id: int, minutes: int, beats=None, stuck=False,
     if stuck:
         reason = f"还有打不过的人，{minutes} 分钟后再打 · {beijing_ts(run_at)}"
     elif cleared:
-        reason = f"这几页打完了，{minutes} 分钟后再打 · {beijing_ts(run_at)}"
+        reason = f"这座城打完了，{minutes} 分钟后再打 · {beijing_ts(run_at)}"
     else:
         reason = f"这座城是空的，{minutes} 分钟后再打 · {beijing_ts(run_at)}"
     extra = str(note or "").strip()
@@ -3802,20 +3805,22 @@ def release_due_waits() -> int:
 
 
 def clear_fight_plan(user_id: int = 0) -> dict:
-    """留给空 UID 的清城。pages 是从 0 开始的页，含首尾。priority 是 UID 到优先级。
+    """留给空 UID 的清城。pages 是优先攻打先扫的页，从 0 开始，含首尾。
 
-    中级仍按前 5 页清城，不带优先名单。扫页一次 10 页，不再按秒冷却。
+    清城本身打完整座城，不被这段页数截住。priority 是 UID 到优先级。
+    中级仍按前 5 页做优先先扫，不带优先名单。扫页一次 10 页，不再按秒冷却。
     """
     if not user_id:
         user_id = attack_context_user()
+    head = (CLEAR_PRIO_PAGE_FROM - 1, CLEAR_PRIO_PAGE_TO - 1)
     if not high_tier(_stored_tier(user_id)) and not desk_strategy_on(user_id):
-        return {"pages": (0, 4), "priority": {}, "scan_sec": 0,
+        return {"pages": head, "priority": {}, "scan_sec": 0,
                 "prefer": {"vip": False, "officer": False, "only_officer": False}}
     saved = clear_settings(user_id)
     if saved["mode"] == "range":
         pages = (saved["page_from"] - 1, saved["page_to"] - 1)
     else:
-        pages = (0, 4)
+        pages = head
     priority = {row["uid"]: int(row["rank"]) for row in saved["priority"]}
     return {"pages": pages, "priority": priority,
             "scan_sec": 0,

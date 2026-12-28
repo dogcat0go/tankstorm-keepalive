@@ -158,7 +158,7 @@ function fightingLine(it) {
             <span class="muted">0 表示打完、空了或清不完都结束</span>
             <span v-if="clearRetryText" class="muted">{{ clearRetryText }}</span>
           </form>
-          <p class="muted">这几页打完了、没人，或者还剩打不过的人时，过上面的分钟再启动同一条订单。再启动时先看目标城还有没有别人：还有人就出发继续打，城里没人就留在原地，按空城再等一轮。空城再打会先退，再按分钟回来打同一条。</p>
+          <p class="muted">这座城打完了、没人，或者还剩打不过的人时，过上面的分钟再启动同一条订单。再启动时先看目标城还有没有别人：还有人就出发继续打，城里没人就留在原地，按空城再等一轮。空城再打会先退，再按分钟回来打同一条。</p>
         </section>
         <section class="adv-group">
           <h3>撤退</h3>
@@ -182,9 +182,9 @@ function fightingLine(it) {
         </section>
         <section class="adv-group">
           <h3>优先攻打</h3>
-          <p class="muted">清城扫哪些页、先打谁。数字小的先打，同一级按扫到的先后。</p>
+          <p class="muted">优先攻打先扫哪些页、先打谁。数字小的先打，同一级按扫到的先后。清城会打完整座城，这段页数只决定先扫哪一段。</p>
           <form class="lock-row" @submit.prevent="saveClearPlan().catch((e) => showErr(e.message))">
-            <span class="switch">清城扫页</span>
+            <span class="switch">优先扫页</span>
             <label class="choice"><input type="radio" value="head" v-model="clearMode" />前5页</label>
             <label class="choice"><input type="radio" value="range" v-model="clearMode" />指定范围</label>
             <template v-if="clearMode === 'range'">
@@ -222,7 +222,7 @@ function fightingLine(it) {
             第 {{ prioPageNo }} / {{ prioPages }} 页
             <button type="button" class="ghost" :disabled="prioPageNo >= prioPages" @click="prioPage = prioPageNo + 1">下一页</button>
           </p>
-          <p class="muted">只对留空 UID 的清城。攻打号自己扫这些页。勾了优先类型时，名单以外命中的人排在其他人前面。VIP 和官员都勾时按扫到的先后，打完再打其余的人。VIP 等级大于 0 算 VIP。国家官职大于 0 算官员。名单上没有对应数字的人排在这些类型后面。勾了专门打官员时，只打这 10 页里国家官职大于 0 的人，正在打队员的人仍先打。配置的结束页不再拦住，整座城都没有官员就按没人处理。优先 UID 里不是官员的这一轮不打。最多 50 个 UID。</p>
+          <p class="muted">只对留空 UID 的清城。先扫上面这段优先页，排出优先 UID、VIP、官员，打完再继续后面的页，直到整座城打完。勾了优先类型时，名单以外命中的人排在其他人前面。VIP 和官员都勾时按扫到的先后，打完再打其余的人。VIP 等级大于 0 算 VIP。国家官职大于 0 算官员。名单上没有对应数字的人排在这些类型后面。勾了专门打官员时，只打国家官职大于 0 的人，正在打队员的人仍先打。结束页不再拦住，整座城都没有官员就按没人处理。优先 UID 里不是官员的这一轮不打。最多 50 个 UID。</p>
         </section>
         <form class="lock-row" @submit.prevent="saveClearPlan().catch((e) => showErr(e.message))">
           <button type="submit">保存</button>

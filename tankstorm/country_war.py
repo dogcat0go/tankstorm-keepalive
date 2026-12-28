@@ -61,6 +61,8 @@ SUPPLY_AP = 70       # 行动力大于这个数，才用行动力把士气补满
 WAIT_ATK = 3.0       # 扫荡/攻击回包超时，超时打下一次
 WAIT_BTL = 2.0       # 战报超时，超时打下一次
 PAGE_BURST = 10      # 一次先发出的页数。清城扫完再分析，扫描号扫完再入库
+CITY_PAGE_SIZE = 15  # 城里名单每页人数。芝加哥实测约 6000 人、每页 15 条
+CITY_MAX_PAGES = 2000
 
 # countryData 里这几个字段的含义由抓包的数量关系确定
 F_POWER = "countryData.field13"     # 行动力
@@ -2395,9 +2397,10 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
     """现场翻页打这座城。打中后看士气损失，低于 150 才写入 atk_fail；
     打不到不入库。不读玩家库。跳过失败库，行动力低于 15 自动开卡，不迁城。
 
-    给定 pages 时只扫这一段。一次发 10 页，扫完再按优先级打，打完再看后面 10 页。
+    给定 pages 时，这一段只决定优先攻打先扫哪几页。先扫这些页，排出优先 UID、
+    VIP、官员，打完再继续后面的页，直到整座城打完。一次发 10 页。
     prefer 勾了 VIP 或官员时，名单以外的这类人先打。
-    only_officer 为真时只打这 10 页里的官员。"""
+    only_officer 为真时只打官员，结束页不再拦住，翻完整座城。"""
     from . import citydb
 
     conf = (config.get("国战", {}) or {})
@@ -2448,7 +2451,7 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
         owner = None
         total = None
         used_country = country
-        page_size, max_pages = 15, 2000
+        page_size, max_pages = CITY_PAGE_SIZE, CITY_MAX_PAGES
         limited = pages is not None
         if not isinstance(prefer, dict):
             prefer = {}
@@ -2699,6 +2702,7 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
             return result
 
         def _absorb(pg, kind, batch, found, known, last_box):
+            nonlocal city_tail
             last = last_box[0]
             if kind == "stop":
                 return "stop"
@@ -2706,6 +2710,7 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                 log.info("[打人] 冷却里第 %d 页没扫成，沿用上一份名单", pg)
                 return "soft"
             if kind == "end":
+                city_tail = True
                 return "end"
             officers = 0
             for p in batch:
@@ -2720,6 +2725,7 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                 if officer_only and officers == 0:
                     log.info("[打人] 第 %d 页没有官员", pg)
                 last_box[0] = last
+                city_tail = True
                 return "end"
             short = len(batch) < page_size
             if officer_only:
@@ -2734,9 +2740,10 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                     else:
                         log.info("[打人] 第 %d 页没有官员", pg)
             if short:
-                log.info("[打人] 第 %d 页只有 %d 人，不满 15 人，后面不再翻",
-                         pg, len(batch))
+                log.info("[打人] 第 %d 页只有 %d 人，不满 %d 人，后面不再翻",
+                         pg, len(batch), page_size)
                 last_box[0] = last
+                city_tail = True
                 return "end"
             last_box[0] = last
             return "next"
@@ -2757,6 +2764,9 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
             last_box = [end_page]
             at = start_page
             city_done = False
+            city_tail = False
+            rest_phase = False
+            rest_queue = []
             batch_officers = 0
             held_stop = ""
 
@@ -2780,7 +2790,7 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                     log.info("[打人] 第 %d–%d 页记下 %d %s", a, b, n, kind)
 
             def _collect_span():
-                nonlocal at, city_done, held_stop
+                nonlocal at, city_done, held_stop, city_tail
                 if at > last_box[0] or at >= max_pages:
                     city_done = True
                     return "end", 0
@@ -2823,6 +2833,7 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                             held_stop = out["停止原因"]
                             out["停止原因"] = ""
                             city_done = True
+                            city_tail = True
                             return "end", n
                         return action, n
                 n = _span_marked(span_from, at - 1)
@@ -2832,7 +2843,42 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                     return "end", n
                 return "ok", n
 
-            while not out["停止原因"]:
+            def _city_last():
+                if isinstance(total, int) and not isinstance(total, bool) and total > 0:
+                    return min(max_pages - 1, (int(total) - 1) // page_size)
+                return max_pages - 1
+
+            def _take_rest():
+                nonlocal at, city_done, rest_phase, rest_queue
+                if not rest_phase:
+                    rest_queue = []
+                    if not city_tail:
+                        last = _city_last()
+                        if end_page < last:
+                            rest_queue.append((end_page + 1, last))
+                    if start_page > 0:
+                        rest_queue.append((0, start_page - 1))
+                    rest_phase = True
+                if not rest_queue:
+                    city_done = True
+                    return False
+                at, last_box[0] = rest_queue.pop(0)
+                city_done = False
+                log.info("[打人] 优先页打完，继续清这座城第 %d–%d 页",
+                         at, last_box[0])
+                return True
+
+            scan_halt = False
+            if not officer_only:
+                log.info("[打人] 优先先扫第 %d–%d 页，再清整座城",
+                         start_page, end_page)
+                while not out["停止原因"] and not city_done:
+                    status, batch_officers = _collect_span()
+                    if status in ("stop", "soft"):
+                        scan_halt = True
+                        break
+
+            while not out["停止原因"] and not scan_halt:
                 for _page, p in found:
                     if _threat(p):
                         mark = str((p or {}).get("uid") or "").strip()
@@ -2841,6 +2887,9 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                 nxt = next_clear_target(found, priority, seen, me, prefer)
                 if nxt is None:
                     if city_done:
+                        if (not officer_only and not held_stop
+                                and _take_rest()):
+                            continue
                         break
                     if at > start_page:
                         if officer_only and batch_officers:
@@ -2909,7 +2958,7 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
             if officer_only and not out["打过"]:
                 out["停止原因"] = "这座城没有官员"
             elif limited and not out["打过"]:
-                out["停止原因"] = "这几页没有可打的人"
+                out["停止原因"] = "这座城没有可打的人"
             else:
                 out["停止原因"] = "这座城打完了" if out["打过"] else "这一页没有可打的人"
         if not out.get("挡路") and out.get("挡路人"):
@@ -3576,7 +3625,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
     人已经在要走进的城里，就不再发移动，这一步也不记进移动和步数。
     只走路并且人已经在终点时，直接返回，不再规划。
     清城（没有指定 UID）时先看目标城人数。没有别人就留在原地，
-    停止原因用「这几页没有可打的人」，交给空城再打。城里还有人再出发。
+    停止原因用「这座城没有可打的人」，交给空城再打。城里还有人再出发。
     """
     from . import citydb
 
@@ -3640,7 +3689,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
             tname = citydb.city_name(target) or target
             log.info("[移动] 目标 %s %s 城里没有别人，人在 %s，不用再移动",
                      target, tname, loc)
-            out["停止原因"] = "这几页没有可打的人"
+            out["停止原因"] = "这座城没有可打的人"
             return out
     plan = live_plan(sock, rec, loc, target, my, avoid,
                      stop_on_block=hold_if_blocked, avoid_why=avoid_why)
@@ -4048,7 +4097,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
             extra = "，一次 10 页"
             if (plan.get("prefer") or {}).get("only_officer"):
                 extra += "，只打官员"
-            log.info("[移动] 人在 %s，按清城配置打 %s %s 第 %d–%d 页%s",
+            log.info("[移动] 人在 %s，清城 %s %s，优先先扫第 %d–%d 页，再打整座城%s",
                      out["走到"], target, tname, int(start) + 1, int(end) + 1, extra)
             fought = farm_city(rec, sock, config, target, sweep=True,
                                country=my, beat=beat, tally=tally,
@@ -4060,8 +4109,8 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
             reason = fought.get("停止原因") or ""
             out["没打过"] = int(fought.get("失败") or 0) + int(fought.get("跳过") or 0)
             if reason in ("这座城打完了", "这一页没有可打的人", "这几页没有可打的人",
-                          "这座城没有官员"):
-                out["停止原因"] = "" if (fought.get("打过") or hit) else "这几页没有可打的人"
+                          "这座城没有可打的人", "这座城没有官员"):
+                out["停止原因"] = "" if (fought.get("打过") or hit) else "这座城没有可打的人"
             elif any(k in reason for k in ("行动力", "遣返", "不相邻", "恢复卡", "位置变了", "已暂停", "编队", "已定时关闭", "被别人打败", "已手动关停")):
                 out["停止原因"] = reason
             elif fought.get("失败") and not fought.get("成功") and not hit:
@@ -4117,7 +4166,8 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
             if fought.get("成功"):
                 continue
             if hit and (fought.get("失败") or fought.get("跳过") or reason in (
-                    "这座城打完了", "这一页没有可打的人", "这几页没有可打的人")):
+                    "这座城打完了", "这一页没有可打的人", "这几页没有可打的人",
+                    "这座城没有可打的人")):
                 log.info("[移动] 目标 %s %s 打得动的已经打完，打不过的记在战败库",
                          target, tname)
                 out["停止原因"] = ""
