@@ -1181,7 +1181,7 @@ onUnmounted(() => {
                   <p>城外补士气：{{ m.away_morale ? "士气低于 " + m.away_morale : "不补" }}</p>
                   <p>行动力恢复卡：士气高于 {{ m.ap_card_line ?? 500 }} 优先用</p>
                   <p>打完后退：{{ retreatText(m.retreat_mode, m.retreat_hops, m.retreat_city, m.retreat_fail) }}</p>
-                  <p>清城扫页：{{ clearPages(m) }} · 一次 10 页 · 空城再打 {{ m.clear_wait ? m.clear_wait + " 分钟" : "结束" }}</p>
+                  <p>优先扫页：{{ clearPages(m) }} · 一次 10 页 · 空城再打 {{ m.clear_wait ? m.clear_wait + " 分钟" : "结束" }}</p>
                   <p>清城后退：{{ retreatText(m.clear_retreat_mode, m.clear_retreat_hops, m.clear_retreat_city, m.clear_retreat_fail) }}</p>
                   <p>优先类型：{{ prioTypeText(m) }}</p>
                   <p>专门打官员：{{ m.clear_officer_only ? "开" : "关" }}</p>

@@ -1853,8 +1853,9 @@ def _merge_reason(why: str, note: str) -> str:
 
 
 def _empty_city(reason: str) -> bool:
-    """清城扫完这几页，一个人都没有。"""
-    return str(reason or "") in ("这几页没有可打的人", "这一页没有可打的人")
+    """清城扫完整座城，一个人都没有。"""
+    return str(reason or "") in (
+        "这座城没有可打的人", "这几页没有可打的人", "这一页没有可打的人")
 
 
 def _clear_hard_stop(reason: str) -> bool:
@@ -1884,7 +1885,7 @@ def _clear_cycle(reason: str, out) -> bool:
 
 
 def _clear_finished(status: str, reason: str) -> bool:
-    """这几页打完了。空城再打开着时，过一会儿再来看有没有新人。"""
+    """这座城打完了。空城再打开着时，过一会儿再来看有没有新人。"""
     if str(status or "") != "done":
         return False
     if _clear_hard_stop(reason):
@@ -2418,7 +2419,7 @@ def _fight_locked(rec, sock, config, beater, job, from_chain=False) -> dict:
             if cycle_stuck:
                 log.info("订单 %s 还有打不过的人，%d 分钟后再打", job["id"], cycle_min)
             elif cycle_cleared:
-                log.info("订单 %s 这几页打完了，%d 分钟后再打", job["id"], cycle_min)
+                log.info("订单 %s 这座城打完了，%d 分钟后再打", job["id"], cycle_min)
             else:
                 log.info("订单 %s 这座城是空的，%d 分钟后再打", job["id"], cycle_min)
             _claim_war_blueprint(rec, sock, fight_config, job["id"], status, why)

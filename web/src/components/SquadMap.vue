@@ -577,7 +577,7 @@ async function clearCity() {
   }
   const task = (view.value.team && view.value.team.task) || "";
   const lead = task === "run" ? "" : (task === "pause" ? "指挥编队暂停着。继续并" : "指挥编队还没开启。开启并");
-  if (!window.confirm(`${lead}清城 ${city.value.name}？队里已加入的号都会排。留空 UID，按各号自己的清城页数和恢复卡打整座城。`)) return;
+  if (!window.confirm(`${lead}清城 ${city.value.name}？队里已加入的号都会排。留空 UID，打整座城。优先攻打按各号自己的扫页，恢复卡也按各号自己的上限。`)) return;
   busy.value = true;
   try {
     if (task !== "run") await startTask();
