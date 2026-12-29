@@ -47,6 +47,8 @@ BASE_DIR = paths.app_dir()
 DEBUG_DIR = paths.user_path("debug")              # 抓下来的页面，属可写数据
 
 CANVAS_HOST = "tankstorm-qzone.sincetimes.com"
+HALL_NO_LOGIN = "No Login"
+HALL_NO_LOGIN_RESULT = 1000005
 
 # 外层页里的游戏 iframe 地址
 _IFRAME_RE = re.compile(
@@ -128,13 +130,20 @@ def hall_logged_in(data: dict) -> bool:
     """大厅 launchapp 是否表示当前 cookie 仍被认。"""
     if not data or data.get("_error"):
         return False
-    if data.get("result") in (1000005, "1000005"):
-        return False
-    if str(data.get("SeedErr") or "") == "No Login":
+    if hall_login_rejected(data):
         return False
     if data.get("result") == 0 and data.get("openid"):
         return True
     return bool(data.get("jump_url") and data.get("openid"))
+
+
+def hall_login_rejected(data: dict) -> bool:
+    """大厅明确说这张票没登录。请求失败、空结果不算。"""
+    if not data or data.get("_error"):
+        return False
+    if data.get("result") in (HALL_NO_LOGIN_RESULT, str(HALL_NO_LOGIN_RESULT)):
+        return True
+    return str(data.get("SeedErr") or "") == HALL_NO_LOGIN
 
 
 def fetch_hall_launch(session, *, referer: str = "", appid: str = "") -> dict:

@@ -14,7 +14,7 @@ import threading
 from . import citydb
 from .log import get_logger
 from .paths import user_path
-from .qq_login import QQSession, ticket_report_file
+from .qq_login import QQSession, TICKET_OK, ticket_report_file
 
 log = get_logger()
 
@@ -116,7 +116,7 @@ def login(user_id: int, data: dict) -> dict:
 def check(user_id: int) -> dict:
     box = _box(user_id)
     with box.lock:
-        box.game_ok = box.qq.is_valid()
+        box.game_ok = box.qq.is_valid() == TICKET_OK
         if box.game_ok:
             box.qq._save_cookies()
         if box.phase != "captcha":

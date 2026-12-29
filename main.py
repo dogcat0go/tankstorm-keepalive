@@ -80,7 +80,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from tankstorm import config_platform, engine, notify, paths, qzone, socket_keepalive  # noqa: E402
 from tankstorm.log import get_logger                 # noqa: E402
-from tankstorm.qq_login import QQSession, try_lock  # noqa: E402
+from tankstorm.qq_login import QQSession, TICKET_OK, try_lock  # noqa: E402
 
 log = get_logger()
 
@@ -920,7 +920,7 @@ def main() -> int:
             notify.send_qrcode(config, "坦克风暴：请扫码登录", path,
                                note="请用<b>另一台设备</b>打开本条消息再扫码。")
 
-    if not args.login and not qq.is_valid():
+    if not args.login and qq.is_valid() != TICKET_OK:
         qq.adopt_napcat(config)
     if args.login and qq.attack_account:
         if not socket_keepalive.relogin_with_push(qq, config):
