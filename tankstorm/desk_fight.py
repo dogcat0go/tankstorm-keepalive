@@ -166,7 +166,7 @@ def run_clear(rec, sock, config, beater, city, uid="", again=False) -> None:
         used += int(result.get("cards") or 0)
         bag["used"] = used
         reason = str(result.get("why") or "")
-        if reason in ("已暂停", "编队已暂停", "编队任务结束", "编队任务中"):
+        if reason in ("已暂停", "编队已暂停", "队员已暂停", "编队任务结束", "编队任务中"):
             citydb.note_desk_text(f"{label} {reason}")
             return
         if used >= limit and (defeated(reason) or cards_spent(reason) or "出不了首都" in reason):

@@ -259,6 +259,7 @@ CREATE TABLE IF NOT EXISTS war_member (
     user_id INTEGER NOT NULL,
     accept  INTEGER NOT NULL DEFAULT 0,
     status  TEXT NOT NULL DEFAULT 'wait',
+    held    INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (team_id, user_id)
 );
 """
@@ -703,6 +704,11 @@ def connect(readonly=False, timeout=15):
                     "ALTER TABLE war_member ADD COLUMN status TEXT NOT NULL DEFAULT 'wait'")
                 setup.execute(
                     "UPDATE war_member SET status='in' WHERE accept=1")
+                setup.commit()
+                mcols.add("status")
+            if mcols and "held" not in mcols:
+                setup.execute(
+                    "ALTER TABLE war_member ADD COLUMN held INTEGER NOT NULL DEFAULT 0")
                 setup.commit()
             tcols = {r[1] for r in setup.execute("PRAGMA table_info(war_team)")}
             if tcols and "name" not in tcols:
@@ -5375,6 +5381,8 @@ def fight_hold() -> str:
             return "编队已暂停"
         if desk_from_run() and seat != "run":
             return "编队任务结束"
+        if member_held() and not desk_hold_pass():
+            return "队员已暂停"
         return ""
     if seat in ("run", "pause"):
         return "编队任务中"
@@ -5440,6 +5448,204 @@ def fight_busy(user_id: int = 0) -> bool:
     return _signal_value(_fight_busy_name(user_id)).strip() == "1"
 
 
+def _desk_job_name(user_id: int) -> str:
+    return _mark_name("desk_job", user_id)
+
+
+def _desk_job_again_name(user_id: int) -> str:
+    return _mark_name("desk_job_again", user_id)
+
+
+def _desk_job_from_name(user_id: int) -> str:
+    return _mark_name("desk_job_from", user_id)
+
+
+def _desk_saved_name(user_id: int) -> str:
+    return _mark_name("desk_saved", user_id)
+
+
+def _desk_saved_src_name(user_id: int) -> str:
+    return _mark_name("desk_saved_src", user_id)
+
+
+def _desk_saved_again_name(user_id: int) -> str:
+    return _mark_name("desk_saved_again", user_id)
+
+
+def _desk_saved_from_name(user_id: int) -> str:
+    return _mark_name("desk_saved_from", user_id)
+
+
+def _desk_saved_open_name(user_id: int) -> str:
+    return _mark_name("desk_saved_open", user_id)
+
+
+def member_held(user_id: int = 0) -> bool:
+    """指挥者暂停了这个已加入队员正在进行的任务。"""
+    user_id = int(user_id or attack_context_user() or 0)
+    if user_id <= 0:
+        return False
+    try:
+        conn = connect(readonly=True)
+    except sqlite3.Error:
+        return False
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM war_member m "
+            "JOIN war_team t ON t.id=m.team_id "
+            "WHERE m.user_id=? AND IFNULL(m.status,'wait')='in' "
+            "AND IFNULL(m.held,0)=1 "
+            "AND IFNULL(t.task,'idle') IN ('run','pause') "
+            "ORDER BY t.id DESC LIMIT 1",
+            (user_id,)).fetchone()
+    except sqlite3.Error:
+        return False
+    finally:
+        conn.close()
+    return bool(row)
+
+
+def desk_hold_pass() -> bool:
+    """暂停期间指挥者新下的指令，这一条可以继续做。"""
+    return bool(getattr(_attack_local, "desk_hold_pass", False))
+
+
+def _desk_mark(op, city_id, page=0, uid="") -> str:
+    op = str(op or "")
+    try:
+        cid = int(city_id or 0)
+        page = int(page or 0)
+    except (TypeError, ValueError):
+        return ""
+    uid = str(uid or "").strip()
+    if op == "open" and page > 0:
+        return f"{op}:{cid}:{page}"
+    if uid:
+        return f"{op}:{cid}:{uid}"
+    return f"{op}:{cid}"
+
+
+def _note_desk_job(user_id, op, city_id, page, uid, src, again, from_run) -> None:
+    mark = _desk_mark(op, city_id, page, uid)
+    if not user_id or not mark:
+        return
+    _upsert_signal(_desk_job_name(user_id), mark)
+    _upsert_signal(_desk_run_name(user_id), src if src in ("lead", "self") else "lead")
+    if again:
+        _upsert_signal(_desk_job_again_name(user_id), again)
+    else:
+        _delete_signal(_desk_job_again_name(user_id))
+    if from_run:
+        _upsert_signal(_desk_job_from_name(user_id), "run")
+    else:
+        _delete_signal(_desk_job_from_name(user_id))
+
+
+def _clear_desk_job(user_id: int) -> None:
+    if not user_id:
+        return
+    _delete_signal(_desk_job_name(user_id))
+    _delete_signal(_desk_job_again_name(user_id))
+    _delete_signal(_desk_job_from_name(user_id))
+
+
+def _clear_desk_saved(user_id: int) -> None:
+    if not user_id:
+        return
+    _delete_signal(_desk_saved_name(user_id))
+    _delete_signal(_desk_saved_src_name(user_id))
+    _delete_signal(_desk_saved_again_name(user_id))
+    _delete_signal(_desk_saved_from_name(user_id))
+    _delete_signal(_desk_saved_open_name(user_id))
+
+
+def park_member_desk(user_id: int) -> None:
+    """记下这个号正在做或还没领走的指挥，暂停后启动时接着做。"""
+    user_id = int(user_id or 0)
+    if user_id <= 0:
+        return
+    job = _signal_value(_desk_job_name(user_id)).strip()
+    side = _signal_value(_desk_open_name(user_id)).strip()
+    if job:
+        mark = job
+        src = desk_running_source(user_id) or "lead"
+        again = _signal_value(_desk_job_again_name(user_id)).strip()
+        from_run = _signal_value(_desk_job_from_name(user_id)).strip() == "run"
+    else:
+        mark = _signal_value(_mark_name("desk", user_id)).strip()
+        src = desk_order_source(user_id) or "lead"
+        again = _signal_value(_mark_name("deskagain", user_id)).strip()
+        from_run = _signal_value(_desk_from_run_name(user_id)).strip() == "run"
+        if mark or side:
+            clear_desk(user_id)
+    if not mark and not side:
+        _clear_desk_saved(user_id)
+        return
+    if side:
+        _upsert_signal(_desk_saved_open_name(user_id), side)
+    else:
+        _delete_signal(_desk_saved_open_name(user_id))
+    if not mark:
+        return
+    _upsert_signal(_desk_saved_name(user_id), mark)
+    _upsert_signal(_desk_saved_src_name(user_id), src if src in ("lead", "self") else "lead")
+    if again:
+        _upsert_signal(_desk_saved_again_name(user_id), again)
+    else:
+        _delete_signal(_desk_saved_again_name(user_id))
+    if from_run:
+        _upsert_signal(_desk_saved_from_name(user_id), "run")
+    else:
+        _delete_signal(_desk_saved_from_name(user_id))
+
+
+def unpark_member_desk(user_id: int) -> None:
+    """启动后把暂停时记下的指挥排回去。"""
+    user_id = int(user_id or 0)
+    if user_id <= 0:
+        return
+    mark = _signal_value(_desk_saved_name(user_id)).strip()
+    side = _signal_value(_desk_saved_open_name(user_id)).strip()
+    op, cid, page, uid = _parse_desk(mark)
+    src = _signal_value(_desk_saved_src_name(user_id)).strip()
+    again = _signal_value(_desk_saved_again_name(user_id)).strip()
+    from_run = _signal_value(_desk_saved_from_name(user_id)).strip() == "run"
+    _clear_desk_saved(user_id)
+    if side:
+        _upsert_signal(_desk_open_name(user_id), side)
+        poke_attack(user_id)
+    if not op:
+        return
+    _upsert_signal(_mark_name("desk", user_id), mark)
+    _upsert_signal(_desk_src_name(user_id), src if src in ("lead", "self") else "lead")
+    if from_run or squad_seat(user_id) == "run":
+        _upsert_signal(_desk_from_run_name(user_id), "run")
+    else:
+        _delete_signal(_desk_from_run_name(user_id))
+    if again and again == uid:
+        _upsert_signal(_mark_name("deskagain", user_id), again)
+    else:
+        _delete_signal(_mark_name("deskagain", user_id))
+    poke_attack(user_id)
+
+
+def clear_member_pause(user_id: int) -> None:
+    """这个号离开编队或任务结束时，清掉指挥者按下的暂停。"""
+    user_id = int(user_id or 0)
+    if user_id <= 0:
+        return
+    conn = connect()
+    try:
+        conn.execute("UPDATE war_member SET held=0 WHERE user_id=?", (user_id,))
+        conn.commit()
+    except sqlite3.Error:
+        return
+    finally:
+        conn.close()
+    _clear_desk_saved(user_id)
+    _clear_desk_job(user_id)
+
+
 def desk_order_source(user_id: int = 0) -> str:
     """还没领走的指挥是谁排的。lead 是指挥者，self 是队员自己。没有则空。"""
     user_id = int(user_id or 0)
@@ -5482,6 +5688,8 @@ def clear_desk_run(user_id: int = 0) -> None:
     user_id = int(user_id or attack_context_user() or 0)
     if user_id:
         _delete_signal(_desk_run_name(user_id))
+        _clear_desk_job(user_id)
+    _attack_local.desk_hold_pass = False
 
 
 def request_desk(user_id: int, op: str, city_id=0, page=0, uid="", source="lead", again=False) -> str:
@@ -5587,6 +5795,7 @@ def clear_desk(user_id: int) -> None:
         _delete_signal(_mark_name("deskagain", user_id))
         _delete_signal(_desk_from_run_name(user_id))
         _delete_signal(_desk_open_name(user_id))
+        _clear_desk_saved(user_id)
 
 
 def desk_pending(user_id: int = 0) -> tuple:
@@ -5679,6 +5888,8 @@ def take_desk() -> tuple:
     _upsert_signal(_desk_run_name(user_id), src)
     _attack_local.desk_again = again if again and again == uid else ""
     _attack_local.desk_from_run = from_run
+    _attack_local.desk_hold_pass = member_held(user_id)
+    _note_desk_job(user_id, op, cid, page, uid, src, _attack_local.desk_again, from_run)
     return op, cid, page, uid
 
 
