@@ -11,6 +11,7 @@ const props = defineProps({
   inviteMember: { type: Function, default: null },
   kickMember: { type: Function, default: null },
   setTask: { type: Function, default: null },
+  pauseMember: { type: Function, default: null },
   answer: { type: Function, default: null },
   createSquad: { type: Function, default: null },
   dropSquad: { type: Function, default: null },
@@ -128,6 +129,7 @@ onUnmounted(() => {
       :invite-member="inviteMember"
       :kick-member="kickMember"
       :set-task="setTask"
+      :pause-member="pauseMember"
       :answer="answer"
       :create-squad="createSquad"
       :drop-squad="dropSquad"

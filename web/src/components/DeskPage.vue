@@ -621,6 +621,15 @@ async function setTask(state) {
   if (err.value) throw new Error(err.value);
 }
 
+async function pauseMember(member, on) {
+  await send("member-task", {
+    team_id: team.value.id,
+    user_id: member.id,
+    state: on ? "pause" : "run",
+  });
+  if (err.value) throw new Error(err.value);
+}
+
 function toggleCall(id) {
   const n = Number(id);
   called.value = called.value.includes(n)
@@ -812,6 +821,7 @@ onUnmounted(() => {
       :invite-member="inviteMember"
       :kick-member="kickMember"
       :set-task="setTask"
+      :pause-member="pauseMember"
     />
     <DeskQrInvite :team-id="teamId" :allowed="!!view.qr_invite" />
   </div>
