@@ -18,6 +18,10 @@ import JobGain from "./components/JobGain.vue";
 import MarkdownDoc from "./components/MarkdownDoc.vue";
 import HiddenMark from "./components/HiddenMark.vue";
 
+const EXPIRY_WARN_DAYS = 3;
+const DAY_MS = 86400000;
+const DATE_PAD = 2;
+
 const me = ref(null);
 const mode = ref("login");
 const username = ref("");
@@ -26,6 +30,8 @@ const invite = ref("");
 const err = ref("");
 const errAt = ref("");
 const notice = ref(null);
+const expiryWarn = ref("");
+let expiryWarnDone = false;
 const items = ref([]);
 const cityCounts = ref([]);
 const subOpen = ref({});
@@ -1093,6 +1099,7 @@ async function refreshAttacks() {
     if (!next.squad && tab.value === "squad") tab.value = homeTab();
   }
   proc.value = atk.process || null;
+  maybeExpiryWarn();
   if (me.value && me.value.squad && !toolsOn.value && tab.value === "attack") tab.value = "squad";
   const left = proc.value && proc.value.hold_left;
   holdUntil.value = left > 0 ? Date.now() + left * 1000 : 0;
@@ -1249,6 +1256,49 @@ function procText(p) {
   if (!p.online) return p.detail || "没在跑";
   if (p.paused && p.phase !== "login") return p.detail || "已暂停";
   return p.detail || "空闲，等订单";
+}
+
+function beijingDay() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function expiryDay(expiresAt) {
+  const matched = String(expiresAt || "").trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/);
+  if (!matched) return "";
+  const y = Number(matched[1]);
+  const mo = Number(matched[2]);
+  const d = Number(matched[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return "";
+  return y + "-" + String(mo).padStart(DATE_PAD, "0") + "-" + String(d).padStart(DATE_PAD, "0");
+}
+
+function dayUtc(day) {
+  const [y, mo, d] = String(day || "").split("-").map(Number);
+  return Date.UTC(y, mo - 1, d);
+}
+
+function maybeExpiryWarn() {
+  if (expiryWarn.value || expiryWarnDone) return;
+  if (!me.value || !(proc.value && proc.value.online)) return;
+  const day = expiryDay(me.value.expires_at);
+  if (!day) {
+    expiryWarnDone = true;
+    return;
+  }
+  const left = Math.round((dayUtc(day) - dayUtc(beijingDay())) / DAY_MS) + 1;
+  if (left <= 0 || left >= EXPIRY_WARN_DAYS) {
+    expiryWarnDone = true;
+    return;
+  }
+  expiryWarnDone = true;
+  const [y, mo, d] = day.split("-").map(Number);
+  expiryWarn.value = "账号将于 " + y + "年" + mo + "月" + d + "日过期，为了不影响正常使用，请即时续费";
 }
 
 async function enter() {
@@ -1786,6 +1836,8 @@ async function logout() {
   qrSrc.value = "";
   bindWait.value = false;
   notice.value = null;
+  expiryWarn.value = "";
+  expiryWarnDone = false;
   guides.value = [];
   guideErr.value = "";
   showErr("");
@@ -2290,6 +2342,13 @@ onUnmounted(() => {
         <h2 id="notice-title">{{ notice.title }}</h2>
         <p>{{ notice.text }}</p>
         <button type="button" @click="notice = null">知道了</button>
+      </div>
+    </div>
+    <div v-if="expiryWarn" class="modal" @click.self="expiryWarn = ''">
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="expiry-warn-title">
+        <h2 id="expiry-warn-title">账号即将过期</h2>
+        <p>{{ expiryWarn }}</p>
+        <button type="button" @click="expiryWarn = ''">知道了</button>
       </div>
     </div>
     <div v-if="me && guide" class="modal">
