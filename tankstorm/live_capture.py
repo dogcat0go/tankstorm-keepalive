@@ -72,9 +72,18 @@ _HJDZ = os.path.normpath(os.path.join(app_dir(), "..", "hjdz-automation"))
 
 def run(qq, config: dict) -> int:
     plat = qq.platform
-    if not qq.is_valid() and not relogin_with_push(qq, config):
+    from .qq_login import TICKET_OK, TICKET_REJECTED, TICKET_UNKNOWN
+    state = qq.is_valid()
+    if state == TICKET_UNKNOWN:
+        log.error("这次没问到游戏页，保留登录稍后再试")
         return 1
-    if not qq.is_valid() and not relogin_with_push(
+    if state == TICKET_REJECTED and not relogin_with_push(qq, config):
+        return 1
+    state = qq.is_valid()
+    if state == TICKET_UNKNOWN:
+        log.error("这次没问到游戏页，保留登录稍后再试")
+        return 1
+    if state != TICKET_OK and not relogin_with_push(
             qq, config, force_qr=True):
         log.error("扫码之后仍进不了%s", plat)
         return 1

@@ -81,9 +81,16 @@ from . import (PLATFORM_COOKIE, PLAT_HALL, PLAT_QZONE,
                config_platform, normalize_platform, platform_spec)
 from . import paths
 from .log import console_lock, get_logger, napcat_log
-from .qzone import fetch_hall_launch, hall_logged_in
+from .qzone import fetch_hall_launch, hall_logged_in, hall_login_rejected
 
 log = get_logger()
+
+# 游戏入口问票：仍被认、明确拒绝、这一次没问到。
+TICKET_OK = "ok"
+TICKET_REJECTED = "rejected"
+TICKET_UNKNOWN = "unknown"
+TICKET_HTTP_TIMEOUT = 15
+TICKET_HTML_HEAD = 2000
 
 # 取票和测试接口共用这一路计数。默认同时只允许 1 次，避免小机器上叠请求。
 _napcat_guard = threading.Lock()
@@ -716,7 +723,7 @@ def probe_attack_napcat(config: dict | None, uin: str, api: str = "",
             base["msg"] = f"NapCat 登录的是 {qq.uin or '空'}，不是这个攻打号"
             napcat_log(uin, base["msg"])
             return base
-        game_ok = qq.is_valid()
+        game_ok = qq.is_valid() == TICKET_OK
         base["game_ok"] = bool(game_ok)
         if not game_ok:
             base["msg"] = f"{plat}不认这张票，没有写入"
@@ -813,7 +820,7 @@ def accept_napcat_cookies(config: dict | None, api: str, token: str = "",
         if not uin.isdigit():
             napcat_log("未绑定", "NapCat 票据里没有 QQ 号")
             return {"ok": False, "msg": "NapCat 票据里没有 QQ 号", "uin": ""}
-        if not qq.is_valid():
+        if qq.is_valid() != TICKET_OK:
             napcat_log(uin, f"{plat}不认这张票")
             return {"ok": False, "msg": f"{plat}不认这张票", "uin": uin}
         scan_uin = str(ticket_report_file(paths.user_path("cookies.json")).get("uin") or "")
@@ -1744,7 +1751,7 @@ class QQSession:
             self._restore_cookies(snap)
             napcat_log(who, "这个号和扫描号或其他攻打号重复，没有写入")
             return False
-        if not self.is_valid():
+        if self.is_valid() != TICKET_OK:
             self._restore_cookies(snap)
             log.info("NapCat 票据未通过，登录入口 %s", self.platform)
             self.note_login("NapCat 票据游戏页不认（%s），已还原。%s",
@@ -1843,7 +1850,7 @@ class QQSession:
             self.note_login("静默续期请求异常：%s", exc)
             return False
 
-        if self.is_valid():
+        if self.is_valid() == TICKET_OK:
             self._save_cookies()
             left = self.ticket_status().get("skey")
             log.info("✅ 静默续期成功，无需扫码%s",
@@ -1878,54 +1885,67 @@ class QQSession:
             if not self._cookie("skey"):
                 self.note_login("网页票据保活跳过：没有 skey。%s", self.ticket_brief())
                 return False
-            ok, why = self._ticket_alive()
-            if ok:
+            state, why = self._ticket_alive()
+            if state == TICKET_OK:
                 self._save_cookies()
                 self.note_login("网页票据已保活。%s", self.ticket_brief())
                 return True
-            self.note_login("网页票据保活时游戏页已不认 %s。%s", why, self.ticket_brief())
+            if state == TICKET_REJECTED:
+                self.note_login("网页票据保活时游戏页已不认 %s。%s", why, self.ticket_brief())
+            else:
+                self.note_login("网页票据保活这次没问到 %s，保留登录。%s", why, self.ticket_brief())
             return False
         finally:
             self._http_lock.release()
 
-    def is_valid(self) -> bool:
-        """访问游戏入口：空间看游戏页是否 200，大厅看 launchapp 是否签发票据。"""
+    def is_valid(self) -> str:
+        """访问游戏入口。返回票仍被认、明确拒绝、或这一次没问到。"""
         with self._http_lock:
             try:
                 has_skey = bool(self.session.cookies.get("skey"))
             except Exception as exc:
                 self.note_login("读取 skey 失败，当作未登录：%s", exc)
-                return False
+                return TICKET_REJECTED
             if not has_skey:
                 self.note_login("没有 skey，登录态无效。%s", self.ticket_brief())
-                return False
-            ok, why = self._ticket_alive()
-            if ok:
-                return True
-            log.info("登录态已失效 (%s)", why)
-            self.note_login("游戏页不认这张票 %s。%s", why, self.ticket_brief())
-            return False
+                return TICKET_REJECTED
+            state, why = self._ticket_alive()
+            if state == TICKET_OK:
+                return TICKET_OK
+            if state == TICKET_REJECTED:
+                log.info("登录态已失效 (%s)", why)
+                self.note_login("游戏页不认这张票 %s。%s", why, self.ticket_brief())
+                return TICKET_REJECTED
+            log.info("这次没问到游戏页 (%s)", why)
+            self.note_login("这次没问到游戏页 %s，保留登录。%s", why, self.ticket_brief())
+            return TICKET_UNKNOWN
 
     def _ticket_alive(self) -> tuple:
-        """当前 cookie 能不能打开游戏入口。返回 (是否有效, 失败说明)。"""
+        """当前 cookie 问一次游戏入口。返回 (状态, 说明)。"""
         if self.platform == PLAT_HALL:
             try:
                 data = fetch_hall_launch(self.session, referer=self.game_url)
             except Exception as exc:
-                return False, f"大厅 launchapp 失败：{exc}"
+                return TICKET_UNKNOWN, f"大厅 launchapp 失败：{exc}"
             if hall_logged_in(data):
-                return True, ""
+                return TICKET_OK, ""
             why = (data.get("resultstr") or data.get("SeedErr")
                    or data.get("_error") or data.get("msg") or data.get("result"))
-            return False, f"大厅未登录 {why}".strip()
+            if hall_login_rejected(data):
+                return TICKET_REJECTED, f"大厅未登录 {why}".strip()
+            return TICKET_UNKNOWN, f"大厅这次没问到 {why}".strip()
         try:
-            r = self.session.get(self.game_url, allow_redirects=False, timeout=15)
+            r = self.session.get(
+                self.game_url, allow_redirects=False, timeout=TICKET_HTTP_TIMEOUT)
         except requests.RequestException as exc:
-            return False, f"请求失败：{exc}"
-        if r.status_code == 200 and "ptlogin" not in (r.text or "")[:2000]:
-            return True, ""
-        loc = r.headers.get("Location", "")
-        return False, f"status={r.status_code} 跳去登录={'ptlogin' in loc.lower()}"
+            return TICKET_UNKNOWN, f"请求失败：{exc}"
+        loc = (r.headers.get("Location") or "").lower()
+        body_head = (r.text or "")[:TICKET_HTML_HEAD]
+        if r.status_code == 200 and "ptlogin" not in body_head:
+            return TICKET_OK, ""
+        if "ptlogin" in loc or (r.status_code == 200 and "ptlogin" in body_head):
+            return TICKET_REJECTED, f"status={r.status_code} 跳去登录=True"
+        return TICKET_UNKNOWN, f"status={r.status_code} 跳去登录=False"
 
     # ---------- 扫码 / 推送登录 ----------
 
@@ -2252,7 +2272,7 @@ class QQSession:
                         "expired": False, "scanned": False}
             self._save_cookies()
             self._qr_poll = None
-            if self.is_valid():
+            if self.is_valid() == TICKET_OK:
                 log.info("登录完成，uin=%s", self.uin)
                 self._save_cookies()
                 self.note_login("扫码登录完成。%s", self.ticket_brief())
@@ -2444,7 +2464,7 @@ class QQSession:
             return {"ok": False, "captcha": False, "code": "0",
                     "msg": f"check_sig 失败: {exc}"}
         self._save_cookies()
-        if self.is_valid():
+        if self.is_valid() == TICKET_OK:
             log.info("密码登录完成，uin=%s low_login=%s", self.uin, low_login)
             self.note_login("密码登录完成 low_login=%s。%s", low_login, self.ticket_brief())
             self._save_cookies()
@@ -2532,7 +2552,8 @@ class QQSession:
         需要人工介入的那步是最后手段 —— 守护进程要无人值守地跑。
         push_uin 见 qr_login()：给了就用推送登录，免去扫码。
         """
-        if self.is_valid():
+        state = self.is_valid()
+        if state == TICKET_OK:
             left = self.ticket_status().get("skey")
             log.info("cookie 有效，uin=%s%s", self.uin,
                      f"（skey 剩余约 %.1f 小时）" % (left / 3600) if left else "")
@@ -2543,6 +2564,9 @@ class QQSession:
                 self.note_login("skey 或 p_skey 将在 6 小时内到期，提前静默续期")
                 self.silent_renew()
             return True
+        if state == TICKET_UNKNOWN:
+            self.note_login("这次没问到游戏页，保留现有登录。%s", self.ticket_brief())
+            return False
         self.note_login("现成 cookie 无效，先试静默续期。%s", self.ticket_brief())
         if self.silent_renew():
             return True

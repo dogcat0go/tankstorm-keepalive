@@ -35,6 +35,7 @@ from contextlib import contextmanager
 
 from . import daily, notify, protocol, sender
 from .log import get_logger, task_log
+from .qq_login import TICKET_OK, TICKET_REJECTED, TICKET_UNKNOWN
 from .qzone import get_game_context
 from .recorder import Recorder
 
@@ -250,15 +251,23 @@ def _stop_storm_relogin(uin: str = "") -> None:
         log.info("被超级强攻打断后 %d 分钟还没登上，停止重复登录", minutes)
 
 
+def _ticket_state(qq) -> str:
+    """问一次游戏页。检查失败当成这一次没问到，不清登录。"""
+    try:
+        state = qq.is_valid()
+    except Exception:
+        return TICKET_UNKNOWN
+    if state in (TICKET_OK, TICKET_REJECTED, TICKET_UNKNOWN):
+        return state
+    return TICKET_UNKNOWN
+
+
 def _keep_reconnecting(qq) -> bool:
-    """游戏连接掉了，挂机还没结束，网页票据也还在。这不是扫码超时。"""
+    """游戏连接掉了，挂机还没结束，网页票据也还没被明确拒绝。这不是扫码超时。"""
     from . import citydb
     if not citydb.attack_hold_on():
         return False
-    try:
-        return bool(qq.is_valid())
-    except Exception:
-        return False
+    return _ticket_state(qq) != TICKET_REJECTED
 
 
 def _give_up_login(uin: str = "") -> bool:
@@ -1040,7 +1049,8 @@ class _Heart:
 
 
 class _Pulse:
-    """一条线程做三件事：游戏心跳、网页票据、每 10 秒写一次在线状态。"""
+    """一条线程做三件事：游戏心跳、网页票据、每 10 秒写一次在线状态。
+    游戏断开或正在重连时，网页票据仍按原来的间隔刷新。"""
 
     def __init__(self, qq, user_id: int, uin: str, attack: bool):
         self.qq = qq
@@ -3624,7 +3634,7 @@ def run_remote_orders(qq, config: dict) -> int:
         if now - login_checked[0] < 60:
             return False
         login_checked[0] = now
-        return not qq.is_valid()
+        return _ticket_state(qq) == TICKET_REJECTED
 
     try:
         if citydb.manual_orders_running():
@@ -3662,7 +3672,7 @@ def run_remote_orders(qq, config: dict) -> int:
             # 打开国战助手要读一次所在城市，没挂着也先连上读完再断开。
             need = (asked or resumed or moving or daily_wait or locating
                     or citydb.attack_hold_on())
-            if need and not qq.is_valid():
+            if need and _ticket_state(qq) == TICKET_REJECTED:
                 citydb.set_attack_status("login")
                 relogin_with_push(qq, config)
                 if not citydb.attack_hold_on():
@@ -4153,12 +4163,16 @@ def _attack_worker(config: dict, user_id: int, uin: str, name: str, on_page: boo
             log.info("登录账号 %s 有订单还在打，重新登录接着做", who)
         citydb.resume_stranded_orders()
         citydb.resume_daily_jobs()
-        valid = qq.is_valid()
+        ticket = _ticket_state(qq)
+        valid = ticket == TICKET_OK
         if valid:
             note_attack_qq(qq)
             qq.note_login("攻打线程启动，票据仍有效。%s。%s",
                           _login_context(), qq.ticket_brief())
             citydb.set_page_qr(False, user_id)
+        elif ticket == TICKET_UNKNOWN:
+            qq.note_login("攻打线程启动，这次没问到游戏页，保留登录。%s。%s",
+                          _login_context(), qq.ticket_brief())
         scope_blocked = any(
             citydb.attack_qq_blocked(uid) for uid in citydb.attack_context_users())
         just_scanned = False
@@ -4178,7 +4192,7 @@ def _attack_worker(config: dict, user_id: int, uin: str, name: str, on_page: boo
                 return
         elif login_way == "qr" and not (valid and not scope_blocked):
             valid = False
-        if scope_blocked or not valid:
+        if scope_blocked or (not valid and (ticket == TICKET_REJECTED or login_way == "qr")):
             citydb.set_attack_status("login")
             _arm_login_limit()
             if on_page:
@@ -4208,7 +4222,7 @@ def _attack_worker(config: dict, user_id: int, uin: str, name: str, on_page: boo
                             if qq.adopt_napcat(config) and note_attack_qq(qq):
                                 _arm_login_hold()
                                 log.info("攻打 QQ %s 已用 NapCat 登录", uin)
-                            elif not qq.is_valid():
+                            elif _ticket_state(qq) != TICKET_OK:
                                 log.info("攻打 QQ %s 的 NapCat 没接上，这次不改走扫码", uin)
                                 time.sleep(2)
                                 continue
@@ -4216,7 +4230,7 @@ def _attack_worker(config: dict, user_id: int, uin: str, name: str, on_page: boo
                             _connect_attack_orders(qq, config)
                             continue
                         if picked == "qr" or blocked:
-                            if not blocked and qq.is_valid():
+                            if not blocked and _ticket_state(qq) == TICKET_OK:
                                 citydb.set_attack_paused(False, _owner())
                                 _arm_login_hold()
                                 log.info("攻打 QQ %s 票据还在，不重新扫码，直接连游戏", uin)
@@ -4262,14 +4276,14 @@ def _attack_worker(config: dict, user_id: int, uin: str, name: str, on_page: boo
                         citydb.set_attack_status("login")
                         if not (qq.adopt_napcat(config) and note_attack_qq(qq)):
                             log.info("攻打 QQ %s 的 NapCat 没接上，这次不改走扫码", uin)
-                            if not qq.is_valid():
+                            if _ticket_state(qq) != TICKET_OK:
                                 time.sleep(2)
                                 continue
                         else:
                             _arm_login_hold()
                             log.info("攻打 QQ %s 已用 NapCat 登录", uin)
                     elif picked == "qr":
-                        if qq.is_valid() and not any(
+                        if _ticket_state(qq) == TICKET_OK and not any(
                                 citydb.attack_qq_blocked(uid)
                                 for uid in citydb.attack_context_users()):
                             _arm_login_hold()
@@ -4300,10 +4314,12 @@ def _attack_worker(config: dict, user_id: int, uin: str, name: str, on_page: boo
                 if just_scanned:
                     just_scanned = False
                 elif (storm_retry or citydb.attack_in_keepalive(_owner())
-                        or _keep_reconnecting(qq)):
+                        or _keep_reconnecting(qq)
+                        or _ticket_state(qq) == TICKET_UNKNOWN):
                     # 已经挂上游戏的，按原来的挂机时间走，不套这 10 分钟。
                     # 连接刚断、挂机还没结束时也一样：那 10 分钟只留给扫码。
                     # 被超级打断后的重登也不套这 10 分钟，30 分钟还没登上再停。
+                    # 这一次没问到游戏页时也继续重试，不开始扫码时限。
                     _clear_login_limit()
                 else:
                     _arm_login_limit()
@@ -4326,6 +4342,7 @@ def _attack_worker(config: dict, user_id: int, uin: str, name: str, on_page: boo
                 storm_retry = False
                 if (not citydb.attack_in_keepalive(_owner())
                         and not _keep_reconnecting(qq)
+                        and _ticket_state(qq) != TICKET_UNKNOWN
                         and _login_limit_hit() and _give_up_login(uin)):
                     break
                 if resumed:
@@ -4751,7 +4768,16 @@ def _connect_once(qq, config: dict, work) -> int:
         getattr(qq, "uin", "") or citydb.attack_context_qq(),
         qq)
 
-    if not qq.is_valid() and not relogin_with_push(qq, config):
+    ticket = _ticket_state(qq)
+    if ticket == TICKET_UNKNOWN:
+        qq.note_login("这次没问到游戏页，保留登录稍后再连。%s。%s",
+                      _login_context(), qq.ticket_brief())
+        return 1
+    if ticket == TICKET_REJECTED and not relogin_with_push(qq, config):
+        qq.note_login("游戏连接前登录没完成。%s。%s",
+                      _login_context(), qq.ticket_brief())
+        return 1
+    if ticket != TICKET_OK and _ticket_state(qq) != TICKET_OK:
         qq.note_login("游戏连接前登录没完成。%s。%s",
                       _login_context(), qq.ticket_brief())
         return 1
@@ -5377,7 +5403,7 @@ def relogin_with_push(qq, config: dict, force_qr: bool = False, way: str = "") -
     if force_qr and getattr(qq, "attack_account", False):
         blocked = any(
             _citydb.attack_qq_blocked(uid) for uid in _citydb.attack_context_users())
-        if not blocked and qq.is_valid() and note_attack_qq(qq):
+        if not blocked and _ticket_state(qq) == TICKET_OK and note_attack_qq(qq):
             _arm_login_hold()
             qq.note_login("票据还在，不重新扫码。%s。%s", _login_context(), qq.ticket_brief())
             log.info("攻打 QQ %s 票据还在，不重新扫码", getattr(qq, "uin", "") or "")
@@ -5547,15 +5573,13 @@ def run(qq, config: dict, with_daily: bool = False) -> int:
     bind_login_session(qq)
     pulse = _start_pulse(qq, attack=False)
     qq._scan_phase = "login"
-    try:
-        ticket_ok = bool(qq.is_valid())
-    except Exception as exc:
-        qq.note_login("检查登录态失败，改为重新登录：%s", exc)
-        ticket_ok = False
-    if not ticket_ok:
+    ticket = _ticket_state(qq)
+    if ticket == TICKET_REJECTED:
         relogin_with_push(qq, config)
-    else:
+    elif ticket == TICKET_OK:
         qq.note_login("扫描保活启动，票据仍有效。%s", qq.ticket_brief())
+    else:
+        qq.note_login("扫描保活启动，这次没问到游戏页，保留登录。%s", qq.ticket_brief())
 
     log.info("保持活跃启动（Ctrl+C 停止）")
     try:
@@ -5568,15 +5592,15 @@ def run(qq, config: dict, with_daily: bool = False) -> int:
                 storm_retry = False
                 storm_started = 0.0
             if _adopt_scan_napcat(qq, config, 1):
-                ticket_ok = True
+                ticket = TICKET_OK
             else:
-                try:
-                    ticket_ok = bool(qq.is_valid())
-                except Exception as exc:
-                    qq.note_login("检查登录态失败，改为重新登录：%s", exc)
-                    ticket_ok = False
-            if not ticket_ok:
+                ticket = _ticket_state(qq)
+            if ticket == TICKET_REJECTED:
                 relogin_with_push(qq, config)
+            elif ticket == TICKET_UNKNOWN:
+                qq.note_login("这次没问到游戏页，保留登录稍后再连。%s", qq.ticket_brief())
+                time.sleep(min_backoff)
+                continue
 
             reason = _one_session(qq, spec, conf, config, rec,
                                   with_daily=with_daily)
@@ -5585,13 +5609,14 @@ def run(qq, config: dict, with_daily: bool = False) -> int:
             if str(reason).startswith("公会校验失败"):
                 break
             if str(reason).startswith("未取得 openkey"):
-                try:
-                    ticket_ok = bool(qq.is_valid())
-                except Exception:
-                    ticket_ok = False
-                if not ticket_ok:
+                ticket = _ticket_state(qq)
+                if ticket == TICKET_REJECTED:
                     relogin_with_push(qq, config)
                     continue
+                if ticket == TICKET_UNKNOWN:
+                    qq.note_login("没拿到 openkey，这次也没问到游戏页，保留登录稍后再连。%s",
+                                  qq.ticket_brief())
+                continue
             if _keepalive_held(getattr(qq, "uin", "")):
                 log.info("打城进行中，保活先让开")
                 while _keepalive_held(getattr(qq, "uin", "")):
