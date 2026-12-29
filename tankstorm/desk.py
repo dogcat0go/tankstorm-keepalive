@@ -739,8 +739,7 @@ def open_on_cooldown() -> bool:
     opened = False
     try:
         while True:
-            op, _city, _page, _uid = citydb.desk_pending()
-            if op != "open":
+            if not citydb.desk_open_ready():
                 break
             if citydb.fight_hold() or country_war._manual_stop():
                 break
@@ -1195,7 +1194,10 @@ def lead_command(user_id, op, city_id, user_ids=None, page=0, uid="", solo=False
 
 
 def member_act(user_id, op, city_id, page=0, uid="", solo=False, again=False) -> str:
-    """队员自己移动、打开城市或单人攻击。低于指挥者。成功返回空字符串。"""
+    """队员自己移动、打开城市或单人攻击。低于指挥者。成功返回空字符串。
+
+    指挥者正在调动时，打开城市和翻页仍可排上，不换掉指挥者那一条。
+    """
     op = str(op or "")
     uid = str(uid or "").strip()
     solo = bool(solo)
