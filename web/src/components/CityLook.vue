@@ -14,11 +14,13 @@ const props = defineProps({
   assign: { type: Boolean, default: false },
   clear: { type: Boolean, default: false },
   selfId: { type: Number, default: 0 },
+  pickOp: { type: String, default: "" },
 });
 
-const emit = defineEmits(["close", "page", "hit", "clear"]);
+const emit = defineEmits(["close", "page", "hit", "clear", "pick"]);
 const lookPage = ref(0);
 const pickFor = ref(null);
+const picking = computed(() => !!(pickFor.value || props.pickOp));
 
 watch(() => props.city && props.city.id, () => { lookPage.value = 0; pickFor.value = null; });
 
@@ -133,7 +135,11 @@ function hit(p, together) {
 }
 
 function pickWho(m) {
-  if (props.busy || !pickFor.value || !m || skipWhy(m)) return;
+  if (props.busy || !picking.value || !m || skipWhy(m)) return;
+  if (props.pickOp) {
+    emit("pick", m.id);
+    return;
+  }
   const p = pickFor.value;
   pickFor.value = null;
   emit("hit", p, false, m.id);
@@ -145,19 +151,19 @@ function pickWho(m) {
     v-if="city"
     class="desk-pop"
     role="dialog"
-    :aria-label="pickFor ? '选一名队员' : '城里的人'"
+    :aria-label="picking ? '选一名队员' : '城里的人'"
     @pointerdown.stop
     @wheel.stop>
     <div class="desk-pop-head">
-      <h3>{{ pickFor ? "选一名队员" : "打开 " + city.name }}</h3>
+      <h3>{{ picking ? "选一名队员" : "打开 " + city.name }}</h3>
       <div class="desk-pop-actions">
-        <button v-if="clear && !pickFor" type="button" :disabled="busy" @click="emit('clear')">清城</button>
-        <button v-if="pickFor" type="button" class="ghost" @click="pickFor = null">返回</button>
+        <button v-if="clear && !picking" type="button" :disabled="busy" @click="emit('clear')">清城</button>
+        <button v-if="picking" type="button" class="ghost" @click="pickOp ? emit('close') : (pickFor = null)">返回</button>
         <button v-else type="button" class="ghost" @click="emit('close')">关闭</button>
       </div>
     </div>
-    <template v-if="pickFor">
-      <p class="muted">让谁单人进攻 {{ pickFor.name || pickFor.uid }}？指挥者自己也可以选。</p>
+    <template v-if="picking">
+      <p class="muted">{{ pickOp === "move" ? ("让谁移动到 " + city.name + "？指挥者自己也可以选。") : (pickOp === "attack" ? ("让谁攻打 " + city.name + "？指挥者自己也可以选。空城会占领。") : ("让谁单人进攻 " + (pickFor.name || pickFor.uid) + "？指挥者自己也可以选。")) }}</p>
       <div class="desk-pop-body desk-call">
         <div v-for="m in pickRows" :key="m.id" class="desk-member">
           <button type="button" :disabled="busy || !!m.skip" @click="pickWho(m)">

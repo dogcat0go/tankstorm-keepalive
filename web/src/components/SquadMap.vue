@@ -48,6 +48,7 @@ const view = ref({ cities: [], width: 320, height: 180, team: null, countries: [
 const cityId = ref(0);
 const actOn = ref(false);
 const lookOn = ref(false);
+const pickOp = ref("");
 const asked = ref(0);
 const actAt = ref(null);
 const mapDrag = ref(false);
@@ -425,7 +426,16 @@ function pick(c, ev) {
   cityId.value = c.id;
   actOn.value = true;
   lookOn.value = false;
+  pickOp.value = "";
   placeAct(ev);
+}
+
+function askPick(op) {
+  if (!city.value || busy.value || !commanding.value) return;
+  if (op === "attack" && blockAttackIfIdle()) return;
+  pickOp.value = op;
+  lookOn.value = false;
+  actOn.value = false;
 }
 
 async function postAct(body) {
@@ -591,6 +601,32 @@ async function clearCity() {
   }
 }
 
+async function sendPick(whoId) {
+  if (!city.value || busy.value || !pickOp.value || !whoId) return;
+  if (!commanding.value) {
+    if (props.showErr) props.showErr("队员不能指定别人");
+    return;
+  }
+  const op = pickOp.value;
+  if (op === "attack" && blockAttackIfIdle()) return;
+  const row = lookMembers.value.find((m) => m.id === whoId);
+  const name = (row && row.username) || "这名队员";
+  const how = op === "move" ? `让 ${name} 移动到` : `让 ${name} 攻打`;
+  const extra = op === "attack" ? "敌城有人就打，空城会占领。" : "";
+  if (!window.confirm(`${how} ${city.value.name}？${extra}`)) return;
+  busy.value = true;
+  try {
+    const data = await postAct({ op, city_id: city.value.id, user_ids: [whoId] });
+    lines.value = data.lines || [];
+    pickOp.value = "";
+    await loadMap();
+  } catch (e) {
+    showActErr(e.message);
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function hitPerson(p, together, whoId) {
   if (!city.value || busy.value || !p || !p.uid) return;
   if (!commanding.value && together) {
@@ -648,9 +684,10 @@ async function hitPerson(p, together, whoId) {
   }
 }
 
-watch(() => props.lead, () => { actOn.value = false; lookOn.value = false; });
+watch(() => props.lead, () => { actOn.value = false; lookOn.value = false; pickOp.value = ""; });
 watch(cityId, (id) => {
   if (lookOn.value && id !== asked.value) lookOn.value = false;
+  pickOp.value = "";
 });
 
 onMounted(() => {
@@ -696,7 +733,7 @@ onUnmounted(() => {
       </svg>
       <p v-else class="muted">城市目录还没装上。</p>
       <div
-        v-if="actOn && city && !lookOn"
+        v-if="actOn && city && !lookOn && !pickOp"
         class="desk-act"
         :style="actStyle"
         role="dialog"
@@ -710,14 +747,28 @@ onUnmounted(() => {
         <p v-if="commanding && canSupply(city)" class="muted">这里可以用体力补士气</p>
         <div class="desk-tools" role="group" aria-label="操作">
           <button type="button" :disabled="busy" @click="act('move')">移动</button>
+          <button v-if="commanding" type="button" :disabled="busy" @click="askPick('move')">单人移动</button>
           <button v-if="commanding" type="button" :disabled="busy" @click="act('attack')">攻打</button>
+          <button v-if="commanding" type="button" :disabled="busy" @click="askPick('attack')">单人攻打</button>
           <button v-else type="button" :disabled="busy" @click="act('attack')">单人攻击</button>
           <button type="button" :disabled="busy" @click="act('open')">打开</button>
           <button v-if="commanding && canSupply(city)" type="button" class="ghost" :disabled="busy" @click="supplyMorale">补士气</button>
         </div>
       </div>
       <CityLook
-        v-if="lookOn && city"
+        v-if="pickOp && city && commanding"
+        :city="city"
+        :members="lookMembers"
+        :country-id="countryId"
+        :busy="busy"
+        :assign="true"
+        :pick-op="pickOp"
+        :self-id="Number(view.self) || 0"
+        @close="pickOp = ''"
+        @pick="sendPick"
+      />
+      <CityLook
+        v-else-if="lookOn && city"
         :city="city"
         :members="lookMembers"
         :country-id="countryId"
