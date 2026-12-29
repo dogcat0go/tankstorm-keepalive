@@ -1183,6 +1183,20 @@ async function setSquadTask(state) {
   }
 }
 
+async function pauseMember(member, on) {
+  if (!member || !member.user_id) return;
+  commandBusy.value = true;
+  try {
+    const data = await api("/api/desk/member-task", {
+      user_id: member.user_id,
+      state: on ? "pause" : "run",
+    });
+    command.value = data.command && data.command.team_id ? data.command : null;
+  } finally {
+    commandBusy.value = false;
+  }
+}
+
 async function createSquad(name, countryId) {
   commandBusy.value = true;
   try {
@@ -2139,6 +2153,7 @@ onUnmounted(() => {
         :invite-member="inviteMember"
         :kick-member="kickMember"
         :set-task="setSquadTask"
+        :pause-member="pauseMember"
         :answer="saveCommandAccept"
         :create-squad="createSquad"
         :drop-squad="dropSquad"

@@ -521,6 +521,7 @@ img.scan-qr { width: 280px; }
 .squad-roster { margin-top: 8px; }
 .squad-member { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 6px 0; border-top: 1px solid #eee; }
 .squad-member .who { font-weight: 600; }
+.squad-member .held { color: #b45309; font-weight: 600; }
 .squad-member button { margin-left: auto; padding: 4px 10px; }
 .squad-member-actions { margin-left: auto; display: flex; gap: 6px; }
 .squad-member-actions button { margin-left: 0; }

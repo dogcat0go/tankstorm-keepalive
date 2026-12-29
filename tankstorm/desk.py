@@ -13,6 +13,7 @@
 编队名称默认是国战编队。填写对方账号发出邀请，对方接受后才入队。
 编队任务有开始、暂停和结束。结束之后队员还在，下次可以再开始。
 任务进行或暂停时，已加入的号自己的攻打和日常先停。
+指挥者可以暂停或启动单个队员正在进行的任务。暂停后这个号尽快停手，启动后继续原来的任务。暂停期间指挥者仍能给这个队员下其他指令。
 """
 
 import math
@@ -414,6 +415,7 @@ def drop_team(team_id) -> str:
         conn.close()
     for who in members:
         citydb.clear_desk(who["id"])
+        citydb.clear_member_pause(who["id"])
     citydb.clear_team_hits(team_id)
     from . import desk_qr
     desk_qr.forget_team(team_id)
@@ -479,6 +481,7 @@ def kick(team_id, user_id) -> str:
     if was_held:
         citydb.mark_attack_resume(user_id)
     citydb.clear_desk(user_id)
+    citydb.clear_member_pause(user_id)
     citydb.clear_team_hits(team_id)
     citydb.note_desk_text(f"已被请出编队「{title}」", user_id)
     touch_team_op(team_id)
@@ -947,7 +950,8 @@ def _member_rows(team_id: int) -> list:
     try:
         rows = conn.execute(
             "SELECT u.id, u.username, IFNULL(u.region,0), IFNULL(u.game_country,0), "
-            "IFNULL(u.attack_qq,''), IFNULL(m.status,'wait'), IFNULL(u.card_max,100) "
+            "IFNULL(u.attack_qq,''), IFNULL(m.status,'wait'), IFNULL(u.card_max,100), "
+            "IFNULL(m.held,0) "
             "FROM war_member m JOIN app_user u ON u.id=m.user_id "
             "WHERE m.team_id=? ORDER BY u.id",
             (int(team_id),)).fetchall()
@@ -961,6 +965,7 @@ def _member_rows(team_id: int) -> list:
         "qq": str(row[4] or ""),
         "state": row[5] if row[5] in ("wait", "in", "out") else "wait",
         "cards": int(row[6] if row[6] is not None else 100),
+        "held": bool(row[7]),
     } for row in rows]
 
 
@@ -1009,6 +1014,7 @@ def _roster(team_id, organizer_id) -> list:
             "online": online,
             "presence": presence,
             "organizer": who["id"] == int(organizer_id),
+            "held": bool(who.get("held")) and who["state"] == "in",
             "country": who["country"],
             "country_name": citydb.country_name(who["country"]) or "",
             **_place(who, status),
@@ -1474,6 +1480,7 @@ def set_task(team_id, state) -> str:
             continue
         if state == "idle":
             citydb.clear_desk(who["id"])
+            citydb.clear_member_pause(who["id"])
             if current in ("run", "pause"):
                 citydb.mark_attack_resume(who["id"])
         if note:
@@ -1489,6 +1496,61 @@ def set_task_own(user_id, state) -> str:
     if not team_id:
         return "你不是编队的指挥者"
     return set_task(team_id, state)
+
+
+def set_member_hold(team_id, user_id, on) -> str:
+    """指挥者暂停或启动一个队员正在进行的任务。成功返回空字符串。"""
+    on = str(on).lower() in ("1", "true", "on", "yes", "pause") if not isinstance(on, bool) else on
+    try:
+        team_id = int(team_id)
+        user_id = int(user_id)
+    except (TypeError, ValueError):
+        return "编队或账号不对"
+    team = _team_row(team_id)
+    if not team:
+        return "没有这支编队"
+    if team["task"] not in ("run", "pause"):
+        return "编队任务还没开始"
+    if int(team["organizer_id"]) == user_id:
+        return "不能暂停指挥者自己"
+    who = None
+    for row in _member_rows(team_id):
+        if row["id"] == user_id:
+            who = row
+            break
+    if not who:
+        return "这个号不在这支编队里"
+    if who["state"] != "in":
+        return "只能暂停已加入的队员"
+    if on and who.get("held"):
+        return "这个队员已经暂停"
+    if not on and not who.get("held"):
+        return "这个队员没有暂停"
+    conn = citydb.connect()
+    try:
+        conn.execute(
+            "UPDATE war_member SET held=? WHERE team_id=? AND user_id=?",
+            (1 if on else 0, team_id, user_id))
+        conn.commit()
+    finally:
+        conn.close()
+    if on:
+        citydb.park_member_desk(user_id)
+        citydb.note_desk_text("指挥者暂停了这个号的任务", user_id)
+        citydb.poke_attack(user_id)
+    else:
+        citydb.unpark_member_desk(user_id)
+        citydb.note_desk_text("指挥者启动了这个号的任务", user_id)
+        citydb.poke_attack(user_id)
+    touch_team_op(team_id)
+    return ""
+
+
+def set_member_hold_own(user_id, member_id, on) -> str:
+    team_id = _led_by(user_id)
+    if not team_id:
+        return "你不是编队的指挥者"
+    return set_member_hold(team_id, member_id, on)
 
 
 def set_member_supply(team_id, user_id, cards, away_morale) -> str:
@@ -1567,6 +1629,7 @@ def set_accept(user_id, on) -> str:
         citydb.note_desk_text(f"已加入编队「{title}」", user_id)
     else:
         citydb.clear_desk(user_id)
+        citydb.clear_member_pause(user_id)
         if was_held:
             citydb.mark_attack_resume(user_id)
         citydb.note_desk_text("已退出编队" if was_in else "已拒绝邀请", user_id)

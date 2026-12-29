@@ -10,6 +10,7 @@ const props = defineProps({
   inviteMember: { type: Function, default: null },
   kickMember: { type: Function, default: null },
   setTask: { type: Function, default: null },
+  pauseMember: { type: Function, default: null },
   answer: { type: Function, default: null },
   createSquad: { type: Function, default: null },
   dropSquad: { type: Function, default: null },
@@ -73,6 +74,11 @@ function reply(on) {
 function task(state) {
   if (!props.setTask) return;
   run(() => props.setTask(state));
+}
+
+function holdMember(member, on) {
+  if (!props.pauseMember) return;
+  run(() => props.pauseMember(member, on));
 }
 
 function makeTeam() {
@@ -152,10 +158,13 @@ function drop() {
       <div v-for="m in roster" :key="m.id" class="squad-member">
         <span class="who">{{ m.username }}</span>
         <span class="muted">{{ m.organizer ? "指挥者 · " : "" }}{{ m.status }} · {{ m.presence || (m.online ? "在线" : "离线") }}</span>
+        <span v-if="m.held" class="held">已暂停</span>
         <span v-if="lead || squad.self || squad.state === 'in'" class="muted">{{ m.here || "城市未知" }}</span>
         <span v-if="lead || squad.self || squad.state === 'in'" class="muted">恢复卡 {{ m.cards ?? 0 }}</span>
         <span v-if="m.desk_note" class="muted">{{ m.desk_note }}</span>
         <span v-if="lead && !m.organizer && m.state !== 'out'" class="squad-member-actions">
+          <button v-if="pauseMember && m.state === 'in' && (squad.task === 'run' || squad.task === 'pause') && !m.held" type="button" class="ghost" :disabled="busy" @click="holdMember(m, true)">暂停</button>
+          <button v-if="pauseMember && m.state === 'in' && (squad.task === 'run' || squad.task === 'pause') && m.held" type="button" :disabled="busy" @click="holdMember(m, false)">启动</button>
           <button v-if="handoffSquad && m.state === 'in'" type="button" class="ghost" :disabled="busy" @click="handoff(m)">移交</button>
           <button type="button" class="ghost" :disabled="busy" @click="kick(m)">踢出</button>
         </span>

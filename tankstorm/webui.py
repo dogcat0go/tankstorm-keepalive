@@ -1497,6 +1497,15 @@ def _handler(config: dict):
                     if why:
                         raise ValueError(why)
                     _json(self, 200, {"ok": True, "command": desk.command_of(user["id"])})
+                elif path == "/api/desk/member-task":
+                    from . import desk
+                    if not citydb.can_squad(user):
+                        raise ValueError("这个号不能用国战组队")
+                    why = desk.set_member_hold_own(
+                        user["id"], data.get("user_id"), data.get("state") == "pause")
+                    if why:
+                        raise ValueError(why)
+                    _json(self, 200, {"ok": True, "command": desk.command_of(user["id"])})
                 elif path == "/api/desk/self":
                     from . import desk
                     if not citydb.can_squad(user):
@@ -2005,6 +2014,10 @@ def _handler(config: dict):
                         why = desk.kick(data.get("team_id"), data.get("user_id"))
                     elif action == "task":
                         why = desk.set_task(data.get("team_id"), data.get("state"))
+                    elif action == "member-task":
+                        why = desk.set_member_hold(
+                            data.get("team_id"), data.get("user_id"),
+                            data.get("state") == "pause")
                     elif action == "command":
                         why, lines = desk.order(
                             data.get("team_id"), data.get("op"), data.get("city_id"),
