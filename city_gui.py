@@ -9,7 +9,6 @@ import queue
 import sys
 import threading
 import time
-from urllib.parse import urlencode
 import tkinter as tk
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from tkinter import ttk
@@ -280,223 +279,6 @@ def _load_qq_password(uin: str) -> str:
         return ""
     finally:
         ctypes.windll.kernel32.LocalFree(out.pbData)
-
-
-def _hall_login_url() -> str:
-    """QQ 游戏大厅的登录页。密码在这个页面里手输。"""
-    from tankstorm import PLAT_HALL, platform_spec
-    spec = platform_spec(PLAT_HALL)
-    return "https://xui.ptlogin2.qq.com/cgi-bin/xlogin?" + urlencode({
-        "proxy_url": spec["proxy_url"],
-        "daid": spec["daid"],
-        "hide_title_bar": "1",
-        "low_login": "0",
-        "qlogin_auto_login": "0",
-        "no_verifyimg": "1",
-        "link_target": "blank",
-        "appid": spec["ptlogin_appid"],
-        "style": "22",
-        "target": "self",
-        "s_url": "https://minigame.qq.com/",
-    })
-
-
-def _hall_login(expect, stop, password: str = ""):
-    """打开游戏大厅登录窗，等这个 QQ 手输密码登上来。返回 cookie 列表，取消则是 None。"""
-    import clr
-    from System import Action
-    from System.Threading import ApartmentState, Thread, ThreadStart
-    from System.Threading.Tasks import Task
-    from webview.util import interop_dll_path
-
-    clr.AddReference("System.Windows.Forms")
-    clr.AddReference(interop_dll_path("Microsoft.Web.WebView2.Core.dll"))
-    clr.AddReference(interop_dll_path("Microsoft.Web.WebView2.WinForms.dll"))
-    import System.Windows.Forms as WinForms
-    from Microsoft.Web.WebView2.WinForms import WebView2
-
-    url = _hall_login_url()
-    remembered = {"text": str(password or "")}
-    box = {}
-    done = threading.Event()
-    holder = {}
-
-    def launch():
-        form = WinForms.Form()
-        form.Text = "QQ游戏大厅登录"
-        form.Width = 480
-        form.Height = 720
-        form.StartPosition = WinForms.FormStartPosition.CenterScreen
-        form.TopMost = True
-        view = WebView2()
-        view.Dock = WinForms.DockStyle.Fill
-        form.Controls.Add(view)
-
-        def finish(jar, uin):
-            box["jar"] = jar
-            box["uin"] = uin
-            form.Close()
-
-        finished = {"on": False}
-
-        def consider(cookies):
-            if finished["on"]:
-                return
-            jar = []
-            uin = ""
-            has_skey = False
-            for cookie in cookies:
-                if not isinstance(cookie, dict):
-                    continue
-                name = str(cookie.get("name") or "")
-                value = str(cookie.get("value") or "")
-                if not name:
-                    continue
-                if name == "uin":
-                    uin = value.lstrip("o0")
-                if name in ("skey", "p_skey") and value:
-                    has_skey = True
-                exp = cookie.get("expires")
-                try:
-                    exp = None if exp is None or float(exp) < 0 else float(exp)
-                except (TypeError, ValueError):
-                    exp = None
-                jar.append({
-                    "name": name,
-                    "value": value,
-                    "domain": str(cookie.get("domain") or ""),
-                    "path": str(cookie.get("path") or "/"),
-                    "expires": exp,
-                })
-            log.info("登录票：页面 QQ=%s，期望 %s，skey=%s，共 %d 条",
-                     uin or "无", expect, "有" if has_skey else "无", len(jar))
-            if not uin or not has_skey:
-                return
-            log.info("登录已确认，关闭登录窗。页面 QQ=%s，期望 %s", uin, expect)
-            finished["on"] = True
-            saved_jar, saved_uin = jar, uin
-
-            def go():
-                finish(saved_jar, saved_uin)
-
-            form.BeginInvoke(Action(go))
-
-        def on_ready(sender, args):
-            core = view.CoreWebView2
-            if core is None:
-                return
-
-            def on_popup(sender, args):
-                uri = str(getattr(args, "Uri", "") or "")
-                try:
-                    args.Handled = True
-                except Exception:
-                    pass
-                if uri:
-                    core.Navigate(uri)
-
-            core.NewWindowRequested += on_popup
-
-            reading = {"task": None, "n": 0}
-
-            def take_result(task):
-                if task.IsFaulted:
-                    log.info("读取登录票据失败：%s", task.Exception)
-                    return
-                data = json.loads(str(task.Result))
-                cookies = data.get("cookies") or []
-                names = sorted({str(c.get("name") or "") for c in cookies if isinstance(c, dict)})
-                log.info("读到票据 %d 条：%s", len(cookies), "、".join(names) or "空")
-                consider(cookies)
-
-            filled = {"on": False}
-
-            def on_script(task):
-                try:
-                    if task.IsFaulted:
-                        return
-                    text = json.loads(str(task.Result))
-                except Exception:
-                    return
-                if isinstance(text, str) and text:
-                    remembered["text"] = text
-                    _save_qq_password(expect, text)
-
-            def tick(sender, args):
-                reading["n"] += 1
-                try:
-                    log.info("第 %d 次检查登录，页面在 %s", reading["n"], core.Source)
-                except Exception as exc:
-                    log.info("第 %d 次检查登录，页面地址读不到：%s", reading["n"], exc)
-                task = reading["task"]
-                if task is not None and task.IsCompleted:
-                    reading["task"] = None
-                    try:
-                        take_result(task)
-                    except Exception as exc:
-                        log.info("登录票据解析失败：%s", exc)
-                    task = None
-                if task is None:
-                    try:
-                        reading["task"] = core.CallDevToolsProtocolMethodAsync(
-                            "Network.getAllCookies", "{}")
-                    except Exception as exc:
-                        log.info("没能向页面要登录票据：%s", exc)
-                if remembered["text"] and not filled["on"]:
-                    script = (
-                        "(function(){var p=document.querySelector('input[type=password]');"
-                        "if(!p)return false;var set=Object.getOwnPropertyDescriptor("
-                        "window.HTMLInputElement.prototype,'value').set;"
-                        "set.call(p,%s);p.dispatchEvent(new Event('input',{bubbles:true}));"
-                        "var b=document.querySelector('#login_button,.login_button,button');"
-                        "if(b)b.click();return true;})()"
-                    ) % json.dumps(remembered["text"])
-                    try:
-                        core.ExecuteScriptAsync(script)
-                        filled["on"] = True
-                    except Exception:
-                        log.exception("没能填入记下的 QQ 密码")
-                try:
-                    core.ExecuteScriptAsync(
-                        "(function(){var p=document.querySelector('input[type=password]');"
-                        "return p&&p.value?p.value:'';})()"
-                    ).ContinueWith(Action[Task[str]](on_script))
-                except Exception:
-                    pass
-
-            timer = WinForms.Timer()
-            timer.Interval = 1000
-            timer.Tick += tick
-            timer.Start()
-            log.info("登录窗已打开，开始检查登录票")
-            core.Navigate(url)
-            form._keep = (on_ready, on_popup, timer, view)
-
-        def on_load(sender, args):
-            view.CoreWebView2InitializationCompleted += on_ready
-            view.EnsureCoreWebView2Async(None)
-
-        form.Load += on_load
-        holder["form"] = form
-        WinForms.Application.Run(form)
-        done.set()
-
-    thread = Thread(ThreadStart(launch))
-    thread.SetApartmentState(ApartmentState.STA)
-    thread.IsBackground = True
-    thread.Start()
-    while not done.wait(0.2):
-        if stop and stop():
-            form = holder.get("form")
-            if form is not None:
-                try:
-                    form.BeginInvoke(Action(form.Close))
-                except Exception:
-                    pass
-            return None
-    if not box.get("jar"):
-        return "", []
-    return box.get("uin") or "", box["jar"]
 
 
 def _captcha_ticket(aid, sid, uin, stop):
@@ -1281,47 +1063,42 @@ class App(tk.Tk):
         if typed:
             _save_qq_password(expect, typed)
         password = typed or _load_qq_password(expect)
+        if not password:
+            self.status.set("先填写 QQ 密码")
+            return
         self._stop.clear()
         self._set_busy(True)
-        self.status.set("已填入记下的 QQ 密码" if password and not typed
-                        else "请在 QQ游戏大厅登录窗口里输入密码")
+        self.status.set("已填入记下的 QQ 密码" if password and not typed else "密码登录中…")
 
         def work():
             why = self._renew_expiry()
             if why:
                 self._ui(lambda w=why: self._clock_failed(w))
                 return
-            try:
-                got = _hall_login(expect, self._stop.is_set, password)
-            except Exception as exc:
-                log.exception("游戏大厅登录窗没打开")
-                self._ui(lambda e=exc: self._pwd_done(False, "", f"登录窗没打开：{e}", expect))
-                return
-            if got is None or self._stop.is_set():
-                self._ui(lambda want=expect: self._login_done(False, "", want))
-                return
-            scanned, jar = got
-            if not jar:
-                self._ui(lambda: self._pwd_done(False, scanned, "登录没有完成", expect))
-                return
-            if scanned != expect:
-                self._ui(lambda u=scanned, want=expect: self._pwd_done(
-                    False, u, f"QQ不正确。登录的是 {u}，当前选的是 {want}", want))
-                return
             path = socket_keepalive.attack_cookie_file(expect)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             qq = QQSession(path)
             qq.use_napcat = False
             qq.attack_account = True
-            qq.session.cookies.clear()
-            for item in jar:
-                qq.session.cookies.set(
-                    item["name"], item["value"],
-                    domain=item["domain"], path=item["path"], expires=item["expires"])
             from tankstorm import PLAT_HALL
             qq.set_platform(PLAT_HALL)
-            qq._save_cookies()
-            ok = str(qq.uin or "").strip() == expect
+
+            def status(msg):
+                self._ui(lambda m=msg: self.status.set(m))
+
+            try:
+                result = qq.password_login_window(
+                    expect, password, low_login=True, on_status=status,
+                    stop=self._stop.is_set)
+            except Exception as exc:
+                log.exception("独立密码登录窗没打开")
+                self._ui(lambda e=exc: self._pwd_done(False, "", f"登录窗没打开：{e}", expect))
+                return
+            if self._stop.is_set():
+                self._ui(lambda want=expect: self._login_done(False, "", want))
+                return
+            got = str(qq.uin or "").strip()
+            ok = bool(result.get("ok")) and got == expect
             if not ok:
                 try:
                     os.remove(path)
@@ -1334,8 +1111,11 @@ class App(tk.Tk):
                     except Exception:
                         log.exception("保活结束")
                 threading.Thread(target=keep, daemon=True).start()
-            self._ui(lambda o=ok, u=scanned, want=expect: self._pwd_done(
-                o, u, "" if o else "登录的 QQ 和指定的不一致", want))
+            msg = result.get("msg") or ""
+            if result.get("ok") and got and got != expect:
+                msg = f"QQ不正确。登录的是 {got}，当前选的是 {expect}"
+            self._ui(lambda o=ok, u=got or expect, want=expect, m=msg: self._pwd_done(
+                o, u, m if not o else "", want))
 
         threading.Thread(target=work, daemon=True).start()
 

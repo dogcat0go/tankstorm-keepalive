@@ -2284,6 +2284,19 @@ class QQSession:
         return {"code": code, "msg": text, "done": False, "ok": False,
                 "expired": False, "scanned": scanned}
 
+    def password_login_window(self, uin: str, password: str, low_login: bool = True,
+                              on_status=None, stop=None) -> dict:
+        """单独的密码登录。滑块和提交都在独立窗口里，不走网页测试页。"""
+        uin = str(uin or "").strip()
+        if not uin.isdigit() or not 5 <= len(uin) <= 12:
+            return {"ok": False, "captcha": False, "code": "", "msg": "QQ 号要是 5 到 12 位数字"}
+        if not password:
+            return {"ok": False, "captcha": False, "code": "", "msg": "密码是空的"}
+        from .pwd_window import login_in_window
+        log.info("密码登录 uin=%s，打开独立窗口", uin)
+        return login_in_window(
+            self, uin, password, low_login=low_login, on_status=on_status, stop=stop)
+
     def password_login(self, uin: str, password: str, low_login: bool = False,
                        ticket: str = "", randstr: str = "") -> dict:
         """ptlogin2 账号密码登录。第一次要滑块时把 sid 交给页面，用户划完再带着 ticket 继续。
