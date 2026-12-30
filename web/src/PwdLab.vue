@@ -9,6 +9,7 @@ const password = ref("");
 const qqUin = ref("");
 const qqPwd = ref("");
 const lowLogin = ref(false);
+const smsCode = ref("");
 const busy = ref(false);
 const err = ref("");
 const lab = ref(null);
@@ -57,6 +58,7 @@ function phaseText(p) {
     ok: "登录完成",
     fail: "失败",
     captcha: "要滑块",
+    sms: "要短信验证",
   }[p] || p || "—";
 }
 
@@ -159,6 +161,27 @@ async function openSlider() {
   }
 }
 
+async function sendSms() {
+  err.value = "";
+  busy.value = true;
+  try {
+    lab.value = await api("/api/pwd-lab/sms", {});
+    if (lab.value && lab.value.msg && lab.value.msg.indexOf("已发送") < 0) {
+      err.value = lab.value.msg;
+    }
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function submitSms() {
+  if (!String(smsCode.value || "").trim()) {
+    err.value = "请先填写短信验证码";
+    return;
+  }
+  await pwdLogin({ sms_code: smsCode.value });
+}
+
 async function pwdLogin(extra) {
   err.value = "";
   busy.value = true;
@@ -168,6 +191,7 @@ async function pwdLogin(extra) {
       password: qqPwd.value,
       low_login: lowLogin.value,
       ...(extra && extra.ticket ? { ticket: extra.ticket, randstr: extra.randstr } : {}),
+      ...(extra && extra.sms_code ? { sms_code: extra.sms_code } : {}),
     });
     lab.value = data;
     if (data.phase === "captcha") {
@@ -236,7 +260,7 @@ onBeforeUnmount(dropCaptcha);
         <button type="button" class="ghost" @click="logout">退出</button>
       </p>
       <p class="muted">
-        用账号密码登录。第一次可能会要滑块，在本页划完即可。扫码登录不用在这里测。
+        用账号密码登录。第一次可能会要滑块，在本页划完即可。如果还要短信验证，先点发送验证码，收到短信后填进去再提交。扫码登录不用在这里测。
       </p>
       <h2>这次密码登录</h2>
       <form class="stack" @submit.prevent="pwdLogin().catch((e) => (err = e.message))">
@@ -258,6 +282,12 @@ onBeforeUnmount(dropCaptcha);
           >打开滑动验证</button>
           <button type="button" class="ghost" @click="checkGame().catch((e) => (err = e.message))">访问游戏页校验</button>
           <button type="button" class="ghost" @click="clearLab().catch((e) => (err = e.message))">清掉测试票据</button>
+        </p>
+        <p v-if="lab && lab.phase === 'sms'" class="proc">
+          <span v-if="lab.phone">手机 {{ lab.phone }}</span>
+          <button type="button" :disabled="busy" @click="sendSms().catch((e) => (err = e.message))">发送验证码</button>
+          <input v-model="smsCode" inputmode="numeric" placeholder="短信验证码" />
+          <button type="button" :disabled="busy" @click="submitSms().catch((e) => (err = e.message))">提交验证码</button>
         </p>
       </form>
       <p v-if="lab" class="muted">
