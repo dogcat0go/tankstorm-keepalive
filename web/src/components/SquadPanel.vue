@@ -110,7 +110,7 @@ function drop() {
     </form>
     <p v-if="setup && !setup.region" class="muted">这个号还没有区号，进过游戏才会记上。</p>
     <p v-else-if="setup && !setup.qq" class="muted">这个号还没绑定攻打 QQ。</p>
-    <p v-else class="muted">同一组区服、同国家才能邀请。还没从游戏读到国家的可以先选国家。</p>
+    <p v-else class="muted">同一区服、同一国家才能邀请。</p>
   </section>
   <section v-else-if="squad" class="squad" aria-label="编队">
     <div class="squad-head">
@@ -139,8 +139,8 @@ function drop() {
         <button v-else type="button" class="ghost" :disabled="busy" @click="reply(false)">退出</button>
       </div>
     </div>
-    <p v-if="!lead && squad.state === 'in' && (squad.task === 'run' || squad.task === 'pause')" class="muted">编队任务还没结束，这个号自己的攻打和日常先停着。退出，或者指挥者结束任务之后，再继续自己的任务。</p>
-    <p v-else-if="!lead && squad.state !== 'wait'" class="muted">已加入。指挥者开始任务之后，这个号会跟着做。任务进行或暂停时，自己的攻打和日常先停。</p>
+    <p v-if="!lead && squad.state === 'in' && (squad.task === 'run' || squad.task === 'pause')" class="muted">编队任务还没结束，自己的攻打和日常先停着。</p>
+    <p v-else-if="!lead && squad.state !== 'wait'" class="muted">已加入。指挥者开始任务后，这个号会跟着做。</p>
     <form v-if="lead && renameSquad" class="lock-row" @submit.prevent="rename()">
       <label>编队名称
         <input v-model="squadName" :maxlength="TEAM_NAME_MAX" />
@@ -153,7 +153,7 @@ function drop() {
       </label>
       <button type="submit" :disabled="busy">邀请</button>
     </form>
-    <p v-if="lead" class="muted">同一组区服、同国家才能邀请。还没从游戏读到国家的可以先邀请。</p>
+    <p v-if="lead" class="muted">同一区服、同一国家才能邀请。</p>
     <div class="squad-roster">
       <div v-for="m in roster" :key="m.id" class="squad-member">
         <span class="who">{{ m.username }}</span>

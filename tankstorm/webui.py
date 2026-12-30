@@ -1406,7 +1406,8 @@ def _handler(config: dict):
                         raise ValueError("账号已过期")
                     if str(data.get("kind") or "") in (
                             "strike", "egg", "wargame", "arena", "world", "wish", "soul_token", "gift", "repair_drop",
-                            "soul", "badge", "donate", "tribute", "train_book", "skill_book", "stone"
+                            "soul", "badge", "donate", "tribute", "train_book", "skill_book", "stone",
+                            "find_uid",
                     ) and not citydb.base_tier(user.get("tier") or ""):
                         raise ValueError("活动助手需要高级pro订阅")
                     if str(data.get("kind") or "") == "soul_token" and not citydb.can_soul_token(user):

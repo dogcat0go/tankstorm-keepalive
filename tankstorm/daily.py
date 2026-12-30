@@ -2206,24 +2206,15 @@ def task_board(uin: str, switches: dict) -> list:
             "locked": locked,
         }
         if task.key == "公会任务":
-            row["hint"] = (
-                "开着时每小时看一次。今日参与还没到 5 个，就按公会任务里勾的任务和星级去参加或承接。"
-                "没改过就接 4 星和 5 星，不接摧毁基地、战争令牌、探索、消耗勋章、公会捐献。"
-                "到了 5 个，能领奖才去领，没有可领的就不动。"
-                "身上的任务已经算进这个次数。活跃任务另算。领奖不看勾选。"
-            )
+            row["hint"] = "开着时按勾选的任务和星级去接。今日参与满 5 个后，能领奖才去领。"
         elif task.key in ("将领授勋", "将领加强授勋"):
-            row["hint"] = (
-                "一天 %d 次，按这次拨掉的铸造次数记。"
-                "没满时，定时做公会任务会再拨一次，直到满。"
-                % int(task.max_per_day or 1)
-            )
+            row["hint"] = "一天 %d 次。没满时会再拨，直到满。" % int(task.max_per_day or 1)
             if task.key == "将领加强授勋":
-                row["hint"] += "每枚扣 500 万金属和 500 万石油，付不起的留下。"
+                row["hint"] += "每枚扣 500 万金属和 500 万石油。"
             else:
                 row["hint"] += "不花点券、不用道具。"
         elif task.key == "清理背包":
-            row["hint"] = "第三次、第4次征战之后做，授勋之前。把背包里的宝箱和卡整叠用掉。"
+            row["hint"] = "把背包里勾选的宝箱和卡用掉。"
         rows.append(row)
     for key, name in CAMPAIGN_EXTRAS:
         try:

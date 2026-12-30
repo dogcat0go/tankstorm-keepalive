@@ -236,10 +236,7 @@ onBeforeUnmount(dropCaptcha);
         <button type="button" class="ghost" @click="logout">退出</button>
       </p>
       <p class="muted">
-        走 ptlogin2 账号密码（pt_tea=2）。默认与现有扫码同一套 xlogin（low_login=0），方便对照时效。
-        勾选「下次自动登录」才会带 low_login_enable=1、720 小时。票据写在独立文件里，不绑攻打号、不拉攻打线程。
-        第一次腾讯常会要滑块，在本页划完即可；划过并登录成功后设备记录会留下，下次密码登录可能就不用再验证。
-        清掉测试票据会把设备记录一并清掉，滑块可能又会出现。扫码登录不用在这里测。无过期表示腾讯没给 Expires。
+        用账号密码登录。第一次可能会要滑块，在本页划完即可。扫码登录不用在这里测。
       </p>
       <h2>这次密码登录</h2>
       <form class="stack" @submit.prevent="pwdLogin().catch((e) => (err = e.message))">
@@ -288,7 +285,7 @@ onBeforeUnmount(dropCaptcha);
         </table>
       </div>
       <h2>现有攻打号票据</h2>
-      <p class="muted">只读本地 cookie 文件的过期时间，不访问游戏，也不改正在跑的线程。无过期表示腾讯没给 Expires，本地会一直当成还能用。</p>
+      <p class="muted">只看本地票据的过期时间。无过期表示对方没给过期时间。</p>
       <p v-if="!accounts.length" class="muted">还没有攻打号 cookie。</p>
       <div class="wide" v-for="it in accounts" :key="it.cookie">
         <p>

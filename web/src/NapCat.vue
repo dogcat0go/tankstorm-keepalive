@@ -207,15 +207,8 @@ onUnmounted(stopQr);
         <button type="button" class="ghost" @click="logout">退出</button>
       </p>
       <p class="muted">
-        这个页面就是测试入口 /api/test。第一次登录 NapCat 会向它的界面要登录二维码，扫的是 NapCat 自己的码。
-        登录之后再 POST /get_cookies 要网页票据。不收消息、不发消息、不另开线程。
-        OneBot 地址和界面地址写在 config.local.json 的登录.账号.NapCat，也可以在下面临时填。界面 Token 是 WebUI 口令。
-        同时取票数是 {{ info ? info.limit : 1 }}，现在进行中 {{ info ? info.inflight : 0 }}。
-        名额满了这次直接返回，不会排队再开一条。
-        勾选写入时，攻打线程正在跑就不会改它手里的 cookie。
-        还没有 NapCat 的号，点「起 NapCat」。程序拉起容器并写好地址和 Token，不用自己起 Docker。接着再取登录码。
-        NapCat 的记录单独写在 logs/napcat/QQ号.log，不进运行日志。容器自己的文件在 napcat/QQ号/logs/。
-        已经在跑、还没挂出这个目录的，点一次「起 NapCat」会补上挂载并打开文件日志，端口和 Token 不变，容器重启一次。
+        先登录 NapCat，再取网页票据。还没有 NapCat 的号，点「起 NapCat」。
+        同时最多 {{ info ? info.limit : 1 }} 个，现在进行中 {{ info ? info.inflight : 0 }}。
       </p>
       <form class="stack" @submit.prevent="pull().catch((e) => (err = e.message))">
         <label>攻打 QQ<input v-model="qq" inputmode="numeric" autocomplete="off" /></label>
@@ -250,7 +243,7 @@ onUnmounted(stopQr);
         <template v-if="result.uin"> · NapCat QQ {{ result.uin }}</template>
         · 游戏页 {{ result.game_ok == null ? "还没验" : result.game_ok ? "认" : "不认" }}
         · {{ result.applied ? "已写入" : "未写入" }}
-        · {{ result.worker ? "攻打线程在跑" : "攻打线程没在跑" }}
+        · {{ result.worker ? "攻打号在线" : "攻打号不在线" }}
       </p>
       <div class="wide" v-if="result && result.tickets && result.tickets.length">
         <table>
@@ -268,11 +261,7 @@ onUnmounted(stopQr);
         </table>
       </div>
       <h2>NapCat 日志</h2>
-      <p class="muted">
-        程序记录 {{ logWhere.app_log || "logs/napcat/QQ号.log" }}。
-        NapCat 自己的文件在 {{ logWhere.own_dir || "napcat/QQ号/logs" }}。
-        取登录码时会跟着刷新。下面三块都只属于上面填的这个 QQ。发出去前看一眼，别把 Token 一起贴出来。
-      </p>
+      <p class="muted">下面是这个 QQ 的记录。发出去前看一眼，别把 Token 一起贴出来。</p>
       <p class="muted">程序记录</p>
       <pre class="napcat-log">{{ logText || "还没有这个号的记录。取一次登录码就会写下来。" }}</pre>
       <template v-if="logFiles.length">
@@ -281,7 +270,7 @@ onUnmounted(stopQr);
           <pre class="napcat-log">{{ (file.lines || []).join("\n") || "这个文件是空的。" }}</pre>
         </template>
       </template>
-      <p v-else class="muted">还没有 NapCat 自己的文件。点一次「起 NapCat」把日志目录挂出来，容器重启后才会往里写。</p>
+      <p v-else class="muted">还没有 NapCat 自己的文件。点一次「起 NapCat」。</p>
       <p class="muted">容器控制台</p>
       <pre class="napcat-log">{{ logConsole || "没有读到这个容器的控制台。容器还没起，或这台机器没有 docker。" }}</pre>
       <h2>已绑定的攻打号</h2>
@@ -294,7 +283,7 @@ onUnmounted(stopQr);
           · {{ row.token_set ? "有 Token" : "没 Token" }}
           · {{ row.web_set ? row.web_host : "没配界面" }}
           · {{ row.web_token_set ? "有界面 Token" : "没界面 Token" }}
-          · {{ row.online ? "线程在线" : "线程不在" }}
+          · {{ row.online ? "在线" : "不在线" }}
           · skey {{ row.missing ? "没有文件" : leftText(row.skey_left) }}
           <button type="button" class="ghost" :disabled="!!upBusy" @click="upBox(row).catch((e) => (err = e.message))">{{ upBusy === row.qq ? "正在起…" : "起 NapCat" }}</button>
           <button type="button" class="ghost" @click="useRow(row)">填到上面</button>

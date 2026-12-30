@@ -158,9 +158,9 @@ onMounted(() => {
       <label>最多
         <input v-model="cardMax" class="mins" inputmode="numeric" autocomplete="off" />
       </label>
-      <span class="muted">张。40003 和 40004 都算进这个上限。</span>
+      <span class="muted">张。两种恢复卡都算进这个上限。</span>
     </form>
-    <p class="muted">地图攻打和打开后的清城都按这个号这一套。士气低于 {{ STRATEGY_MORALE }} 时，补士气就开原来的恢复卡。选撤退就退 1 到 2 座城。两种只走一种。被打回首都后仍按这个号自己的策略补士气或行动力，再继续进攻，恢复卡用到这个号配置的上限就停。</p>
+    <p class="muted">这个号的攻打和清城都按这一套。士气低于 {{ STRATEGY_MORALE }} 时开恢复卡。撤退退 1 到 2 座城。被打回首都后会补完再继续。</p>
     <p>
       <button type="button" :disabled="busy" @click="save()">保存</button>
       <span v-if="note" class="muted">{{ note }}</span>

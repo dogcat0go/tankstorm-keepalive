@@ -116,7 +116,7 @@ function fightingLine(it) {
         <span class="switch">领取图纸奖励</span>
         <button type="submit" :disabled="!(proc && proc.keepalive)">领取</button>
       </form>
-      <p class="muted">国战里的图纸奖励。每打完一单国战助手，也会自动领一次。点下去会先确认。要这个号已经挂机保活。</p>
+      <p class="muted">领取国战图纸奖励。要先挂机保活。</p>
       <form class="attack-row" @submit.prevent="addOrder()">
         <label>城市
           <select v-model="attackCity" required>
@@ -128,41 +128,41 @@ function fightingLine(it) {
         <label>最多恢复卡<input v-model="cardMax" class="mins" inputmode="numeric" required /></label>
         <button type="submit" :disabled="!(proc && proc.keepalive)">提交攻打</button>
       </form>
-      <p class="muted">打完或打不过之后，全天候挂机开着就保持连接，可和自动锁敌一起用。有打不过的人挡路时会继续看路径，通了立刻接着打原来的订单。关掉全天候就打完下线。到了定时关闭也会下线。继续和提交攻打都要这个号已经挂机保活。没挂上就下单，游戏也登不进去。</p>
+      <p class="muted">提交攻打前要先挂机保活。全天候开着会一直在线，关掉则打完下线。</p>
       <p v-if="me.high_tier">
         <button type="button" class="ghost" @click="attackAdvanced = !attackAdvanced">{{ attackAdvanced ? "收起" : "高级配置" }}</button>
       </p>
       <div v-if="me.high_tier && attackAdvanced" class="advanced">
         <section class="adv-group">
           <h3>补给</h3>
-          <p class="muted">出城前补士气，以及行动力不够时用哪张卡。仍和清城配置一起保存。</p>
+          <p class="muted">出城前补士气，以及行动力不够时用哪张卡。</p>
           <form class="lock-row" @submit.prevent="saveClearPlan().catch((e) => showErr(e.message))">
             <span class="switch">城外补士气</span>
             <label>士气低于<input v-model="awayMorale" class="mins" inputmode="numeric" required /></label>
             <span>开一张国战恢复卡</span>
           </form>
-          <p class="muted">有国战订单时先看一次当前士气和所在城市。人不在本国首都，也不在和首都相邻的城里，士气低于这个数，就开一张恢复卡。填 0 不补。本国首都和相邻城里不走这一条，仍只用行动力补士气。</p>
+          <p class="muted">人不在本国首都和相邻城、士气低于这个数时，开一张恢复卡。填 0 不补。</p>
           <form class="lock-row" @submit.prevent="saveClearPlan().catch((e) => showErr(e.message))">
             <span class="switch">行动力恢复卡</span>
             <label>士气高于<input v-model="apCardLine" class="mins" inputmode="numeric" required /></label>
             <span>优先用，只补行动力</span>
           </form>
-          <p class="muted">行动力不够、要开恢复卡时看当前士气。高于这个数，优先用行动力恢复卡，只补行动力。不高于，或没读到士气，用国战恢复卡，行动力和士气一起补。默认 500。优先的那种背包里没有，就用另一种。填 1030 就总是用国战恢复卡。出城补士气、城外士气太低，仍只用国战恢复卡。</p>
+          <p class="muted">士气高于这个数时，优先用只补行动力的恢复卡。默认 500。填 1030 就总是用国战恢复卡。</p>
         </section>
         <section class="adv-group">
           <h3>攻打周期</h3>
-          <p class="muted">同一条清城什么时候再来。间隔就是现在的空城再打分钟。</p>
+          <p class="muted">同一条清城隔多少分钟再来。</p>
           <form class="lock-row" @submit.prevent="saveClearPlan().catch((e) => showErr(e.message))">
             <span class="switch">空城再打</span>
             <label class="choice">分钟<input v-model="clearWait" class="mins" inputmode="numeric" required /></label>
             <span class="muted">0 表示打完、空了或清不完都结束</span>
             <span v-if="clearRetryText" class="muted">{{ clearRetryText }}</span>
           </form>
-          <p class="muted">这座城打完了、没人，或者还剩打不过的人时，过上面的分钟再启动同一条订单。再启动时先看目标城还有没有别人：还有人就出发继续打，城里没人就留在原地，按空城再等一轮。空城再打会先退，再按分钟回来打同一条。</p>
+          <p class="muted">打完、没人或还剩打不过的人时，过上面的分钟再打同一条。城里没人就留在原地再等一轮。</p>
         </section>
         <section class="adv-group">
           <h3>撤退</h3>
-          <p class="muted">这一轮打完之后怎么走。只对留空 UID 的清城，和自动锁敌各配各的。</p>
+          <p class="muted">清城打完后怎么走。和自动锁敌分开设置。</p>
           <form class="lock-row retreat-row" @submit.prevent="saveClearPlan().catch((e) => showErr(e.message))">
             <span class="switch">打完后退</span>
             <label class="choice"><input type="radio" value="off" v-model="clearRetreatMode" />不后退</label>
@@ -178,11 +178,11 @@ function fightingLine(it) {
             </label>
             <label class="choice"><input type="checkbox" v-model="clearRetreatFail" />没打成也后退</label>
           </form>
-          <p class="muted">打成了按上面的走法退。没打成要打开「没打成也后退」才退。已经回到所在国首都、被打回去或手动关停时不退，也不会为了后退去开恢复卡。后退几座城是朝所选城市走这么远就停，不走进终点。退到指定城市是走进那座城，不打它。两种走法只能选一种。人已经在要退到的城里，就不再发移动。</p>
+          <p class="muted">打成了按上面的走法退。没打成要勾「没打成也后退」才退。回到首都或手动关停时不退。</p>
         </section>
         <section class="adv-group">
           <h3>优先攻打</h3>
-          <p class="muted">优先攻打先扫哪些页、先打谁。数字小的先打，同一级按扫到的先后。清城会打完整座城，这段页数只决定先扫哪一段。</p>
+          <p class="muted">先扫这些页、先打名单上的人。数字小的先打。清城仍会打完整座城。</p>
           <form class="lock-row" @submit.prevent="saveClearPlan().catch((e) => showErr(e.message))">
             <span class="switch">优先扫页</span>
             <label class="choice"><input type="radio" value="head" v-model="clearMode" />前5页</label>
@@ -194,7 +194,7 @@ function fightingLine(it) {
           </form>
           <form class="lock-row">
             <span class="switch">扫页方式</span>
-            <span>一次扫 10 页，扫完再一起分析，打完再看后面 10 页</span>
+            <span>一次看 10 页，打完再看后面</span>
           </form>
           <form class="lock-row" @submit.prevent="saveClearPlan().catch((e) => showErr(e.message))">
             <span class="switch">优先类型</span>
@@ -222,13 +222,13 @@ function fightingLine(it) {
             第 {{ prioPageNo }} / {{ prioPages }} 页
             <button type="button" class="ghost" :disabled="prioPageNo >= prioPages" @click="prioPage = prioPageNo + 1">下一页</button>
           </p>
-          <p class="muted">只对留空 UID 的清城。先扫上面这段优先页，排出优先 UID、VIP、官员，打完再继续后面的页，直到整座城打完。勾了优先类型时，名单以外命中的人排在其他人前面。VIP 和官员都勾时按扫到的先后，打完再打其余的人。VIP 等级大于 0 算 VIP。国家官职大于 0 算官员。名单上没有对应数字的人排在这些类型后面。勾了专门打官员时，只打国家官职大于 0 的人，正在打队员的人仍先打。结束页不再拦住，整座城都没有官员就按没人处理。优先 UID 里不是官员的这一轮不打。最多 50 个 UID。</p>
+          <p class="muted">只对清城。先打优先 UID、VIP、官员，再打其余的人。VIP 等级大于 0 算 VIP。官职大于 0 算官员。勾了专门打官员时只打官员。最多 50 个 UID。</p>
         </section>
         <form class="lock-row" @submit.prevent="saveClearPlan().catch((e) => showErr(e.message))">
           <button type="submit">保存</button>
           <span class="muted">{{ clearNote }}</span>
         </form>
-        <p class="muted">每一单的最多恢复卡仍写在上面的提交攻打里，不放进这四组。保存仍是现在这一份清城配置。</p>
+        <p class="muted">最多恢复卡在上面的提交攻打里填写。</p>
       </div>
     </template>
     <p v-if="proc && proc.online" class="proc here-row">
@@ -248,7 +248,7 @@ function fightingLine(it) {
       <p class="muted">今天拒绝的超级强攻</p>
       <p v-for="(s, i) in storms" :key="i">{{ s.at }} · {{ s.name }}</p>
     </div>
-    <p class="muted">每 2 秒刷新一次。每个攻打 QQ 各有一条线程，状态按 QQ 号分开。自动索敌同一座城可以排多个，不同的城最多两座。手动攻打和刷摩多各占一条名额，和这两座城合在一起最多两条。还没打完的都列在下面，正在打的排在最上面，打完的最多再显示三条。还没绑定的，按页面上方的步骤先扫码。点了登录，就挂机保活 180 分钟，连上之后可以接订单。一个登录账号只绑一个攻打 QQ，绑上之后不能换成另一个。同一个 QQ 可以绑给多个登录账号。</p>
+    <p class="muted">还没打完的订单列在下面。一个登录账号只绑一个攻打 QQ，绑上之后不能换。</p>
     <p v-if="fightingOrder()" class="now-fighting">
       <span class="k">正在攻打的敌人</span>{{ fightingLine(fightingOrder()) }}
     </p>
@@ -283,7 +283,7 @@ function fightingLine(it) {
       </div>
     </div>
     <h2>城市人数</h2>
-    <p class="muted">订阅过的城。人数是最近一次扫描打开面板时的玩家数量，同一座城只列一行。</p>
+    <p class="muted">订阅过的城。人数是最近一次看到的玩家数量。</p>
     <p v-if="!cityCounts.length" class="muted">还没有订阅的城市。</p>
     <div v-else class="wide">
       <table>

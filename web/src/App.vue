@@ -964,6 +964,17 @@ function rankLabel(n) {
   return `第 ${Math.trunc(num)} 名`;
 }
 
+async function runFindUid(uid) {
+  showErr("", "activity");
+  const text = String(uid || "").trim();
+  if (!/^\d{1,32}$/.test(text)) throw new Error("UID 要是数字");
+  const ok = await confirmUse(`用绑定的攻打号在全图第 1 页查找 UID ${text}。首都和首都相邻的城不扫。`);
+  if (!ok) return;
+  await api("/api/daily", { kind: "find_uid", uid: text });
+  await refreshDaily();
+  await refreshAttacks();
+}
+
 async function runEgg() {
   showErr("", "activity");
   eggNote.value = "";
@@ -996,7 +1007,7 @@ function askAttackHere() {
   api("/api/attack-here", {}).catch(() => {});
 }
 
-const EQUIP_NOTES = ["正在等攻打线程", "正在读装备栏", "这次没读到装备栏"];
+const EQUIP_NOTES = ["正在等攻打号", "正在读装备栏", "这次没读到装备栏"];
 let equipNoteAt = 0;
 
 function boxesRead(cards) {
@@ -2092,6 +2103,7 @@ onUnmounted(() => {
         :run-train-all="runTrainAll"
         :run-skill="runSkill"
         :run-stone="runStone"
+        :run-find-uid="runFindUid"
         :show-err="showErr"
       />
       <DailyPage

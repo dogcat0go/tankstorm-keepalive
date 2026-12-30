@@ -21,6 +21,6 @@ defineProps({
       <button type="submit">保存</button>
       <span class="muted">{{ note }}</span>
     </form>
-    <p class="muted">私聊发到这个 QQ。机器人地址和 Token 在服务器配置里，页面上不填写。</p>
+    <p class="muted">提醒会私聊发到这个 QQ。</p>
   </section>
 </template>

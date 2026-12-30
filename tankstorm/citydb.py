@@ -6664,9 +6664,9 @@ def _equip_phrase(data: dict) -> str:
     if st == "send":
         return "正在读装备栏"
     if st == "wait":
-        return "正在等攻打线程"
+        return "正在等攻打号"
     if st == "miss" and int(data.get("n") or 0) < EQUIP_ASK_TRIES:
-        return "正在等攻打线程"
+        return "正在等攻打号"
     if st == "miss":
         return "这次没读到装备栏"
     return ""
@@ -7616,6 +7616,7 @@ DAILY_KIND_LABEL = {
     "train_book": "英雄训练册",
     "skill_book": "合成参谋技能书",
     "stone": "购买保护石",
+    "find_uid": "全图找人",
     "wargame": "军事演习",
     "arena": "国家争霸",
     "world": "超级争霸",
@@ -7630,7 +7631,7 @@ _BASE_JOB_KINDS = _BASE_LANE
 _ACTIVITY_JOB_KINDS = (
     "fund", "guild_camp", "camp_reward", "camp_print", "strike", "egg", "wargame", "arena", "world",
     "wish", "soul_token", "gift", "repair_drop", "soul", "badge", "donate", "tribute",
-    "train_book", "skill_book", "stone",
+    "train_book", "skill_book", "stone", "find_uid",
 )
 _DAILY_STATUS = {
     "pending": "排队",
@@ -8938,6 +8939,11 @@ def enqueue_daily_job(user_id: int, kind: str, params=None) -> str:
             clean["rank"] = rank
             clean["uid"] = uid
             clean["name"] = str(params.get("name") or "").strip()[:32]
+    elif kind == "find_uid":
+        uid = str(params.get("uid") or "").strip()
+        if not uid.isdigit() or len(uid) > 32:
+            return "UID 要是数字"
+        clean["uid"] = uid
     conn = connect()
     try:
         if kind in _BASE_LANE:
@@ -8948,7 +8954,7 @@ def enqueue_daily_job(user_id: int, kind: str, params=None) -> str:
         else:
             waiting = conn.execute(
                 "SELECT COUNT(*) FROM daily_job WHERE user_id=? "
-                "AND kind IN ('daily','pve','fund','guild_camp','camp_reward','camp_print','guild_claim','strike','egg','wargame','wish','soul_token','gift','repair_drop','soul','badge','donate','tribute','train_book','skill_book','stone','arena','world') AND status IN ('pending','running')",
+                "AND kind IN ('daily','pve','fund','guild_camp','camp_reward','camp_print','guild_claim','strike','egg','wargame','wish','soul_token','gift','repair_drop','soul','badge','donate','tribute','train_book','skill_book','stone','find_uid','arena','world') AND status IN ('pending','running')",
                 (user_id,)).fetchone()[0]
         if int(waiting or 0) >= 3:
             return "还有没做完的，先等这几项"
