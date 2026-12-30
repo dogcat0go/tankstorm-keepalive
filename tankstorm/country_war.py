@@ -2498,12 +2498,6 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
             if citydb.same_failed(uid, p.get("name"), fail):
                 log.info("[打人] %s 已在失败库，跳过", p.get("name") or uid)
                 out["跳过"] += 1
-                if pass_block:
-                    who = (str(p.get("name") or "").strip()
-                           or str(fail.get(uid) or "").strip() or uid)
-                    out["挡路"] = who
-                    out["停止原因"] = f"{city_id} {cname} 有 {who} 挡路，路径不通"
-                    return "break"
                 return "continue"
             if _threat(p):
                 log.info("[打人] %s 正在打队员，这个号打得过，先打",
@@ -2531,11 +2525,6 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
             reason = one.get("停止原因") or ""
             if reason == "已在失败库，跳过":
                 out["跳过"] += 1
-                if pass_block:
-                    who = (one.get("名字") or p.get("name") or uid)
-                    out["挡路"] = who
-                    out["停止原因"] = f"{city_id} {cname} 有 {who} 挡路，路径不通"
-                    return "break"
                 return "continue"
             if one.get("不在名单") and not one.get("成功") and not one.get("击退"):
                 moved = None if officer_only else _find_moved(uid, page)
@@ -2579,15 +2568,6 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                     names = out.setdefault("挡路人", [])
                     if who not in names:
                         names.append(who)
-                if pass_block:
-                    who = one.get("名字") or p.get("name") or uid
-                    who = "、".join(out.get("挡路人") or []) or who
-                    out["挡路"] = who
-                    if "没打过" in reason:
-                        out["停止原因"] = reason
-                    else:
-                        out["停止原因"] = f"{city_id} {cname} 有 {who} 挡路，路径不通"
-                    return "break"
                 who = one.get("名字") or p.get("name") or uid
                 log.info("[打人] %s 打不过，已记入战败库，继续清这座城", who)
                 return "continue"
@@ -2702,24 +2682,6 @@ def farm_city(rec, sock, config: dict, city_id, sweep=False, times=1,
                         return "stop", None
                     return "soft", None
                 return "end", None
-            if pass_block:
-                stuck = next((
-                    p for p in batch
-                    if str(p.get("uid") or "").strip()
-                    and str(p.get("uid") or "").strip() != me
-                    and citydb.same_failed(
-                        str(p.get("uid") or "").strip(), p.get("name"), fail)
-                ), None)
-                if stuck:
-                    stuck_uid = str(stuck.get("uid") or "").strip()
-                    who = (str(stuck.get("name") or "").strip()
-                           or str(fail.get(stuck_uid) or "").strip()
-                           or stuck_uid)
-                    log.info("[打人] %s 在 %s %s 挡路", who, city_id, cname)
-                    out["跳过"] += 1
-                    out["挡路"] = who
-                    out["停止原因"] = f"{city_id} {cname} 有 {who} 挡路，路径不通"
-                    return "stop", None
             return "ok", batch
 
         def _pull(page, strict):
@@ -3990,7 +3952,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
                                    tally=tally)
                 out["用卡"] = int(out.get("用卡") or 0) + int(fought.get("用卡") or 0)
                 reason = fought.get("停止原因") or ""
-                if any(k in reason for k in ("行动力", "遣返", "不相邻", "恢复卡", "位置变了", "已暂停", "已定时关闭", "被别人打败", "已手动关停", "没打过")):
+                if any(k in reason for k in ("行动力", "遣返", "不相邻", "恢复卡", "位置变了", "已暂停", "已定时关闭", "被别人打败", "已手动关停")):
                     out["停止原因"] = reason
                     break
                 if _road_blocked(reason, fought):
@@ -4037,7 +3999,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
                                        country=my, beat=beat, pass_block=True, tally=tally)
                     out["用卡"] = int(out.get("用卡") or 0) + int(fought.get("用卡") or 0)
                     reason = fought.get("停止原因") or ""
-                    if any(k in reason for k in ("行动力", "遣返", "不相邻", "恢复卡", "位置变了", "已暂停", "已定时关闭", "被别人打败", "已手动关停", "没打过")):
+                    if any(k in reason for k in ("行动力", "遣返", "不相邻", "恢复卡", "位置变了", "已暂停", "已定时关闭", "被别人打败", "已手动关停")):
                         out["停止原因"] = reason
                         break
                     if _road_blocked(reason, fought):
@@ -4067,7 +4029,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
                                        country=my, beat=beat, pass_block=True, tally=tally)
                     out["用卡"] = int(out.get("用卡") or 0) + int(fought.get("用卡") or 0)
                     reason = fought.get("停止原因") or ""
-                    if any(k in reason for k in ("行动力", "遣返", "不相邻", "恢复卡", "位置变了", "已暂停", "已定时关闭", "被别人打败", "已手动关停", "没打过")):
+                    if any(k in reason for k in ("行动力", "遣返", "不相邻", "恢复卡", "位置变了", "已暂停", "已定时关闭", "被别人打败", "已手动关停")):
                         out["停止原因"] = reason
                         break
                     if _road_blocked(reason, fought):
@@ -4091,7 +4053,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
                     log.info("[移动] %s %s 攻打结束：%s，成功 %d，失败 %d",
                              city, name, reason, fought.get("成功") or 0,
                              fought.get("失败") or 0)
-                    if any(k in reason for k in ("行动力", "遣返", "不相邻", "恢复卡", "位置变了", "已暂停", "已定时关闭", "被别人打败", "已手动关停", "没打过")):
+                    if any(k in reason for k in ("行动力", "遣返", "不相邻", "恢复卡", "位置变了", "已暂停", "已定时关闭", "被别人打败", "已手动关停")):
                         out["停止原因"] = reason
                         break
                     if _road_blocked(reason, fought):
@@ -4130,7 +4092,7 @@ def walk_to(rec, sock, config, target, sweep=False, beat=None,
                                        country=my, beat=beat, tally=tally)
                     out["用卡"] = int(out.get("用卡") or 0) + int(fought.get("用卡") or 0)
                     reason = fought.get("停止原因") or ""
-                    if any(k in reason for k in ("行动力", "遣返", "不相邻", "恢复卡", "位置变了", "已暂停", "已定时关闭", "被别人打败", "已手动关停", "没打过")):
+                    if any(k in reason for k in ("行动力", "遣返", "不相邻", "恢复卡", "位置变了", "已暂停", "已定时关闭", "被别人打败", "已手动关停")):
                         out["停止原因"] = reason
                         break
                     if fought.get("失败") and not fought.get("成功"):
