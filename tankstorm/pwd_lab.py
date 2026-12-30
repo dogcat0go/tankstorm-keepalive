@@ -39,6 +39,7 @@ class _Box:
         self.aid = ""
         self.sid = ""
         self.cap_cd = ""
+        self.phone = ""
         self.lock = threading.Lock()
 
 
@@ -69,6 +70,7 @@ def _view(box: _Box) -> dict:
         "aid": box.aid or "",
         "sid": box.sid or "",
         "cap_cd": box.cap_cd or "",
+        "phone": box.phone or "",
     }
 
 
@@ -84,10 +86,12 @@ def login(user_id: int, data: dict) -> dict:
     low_login = bool((data or {}).get("low_login"))
     ticket = str((data or {}).get("ticket") or "").strip()
     randstr = str((data or {}).get("randstr") or "").strip()
+    sms_code = str((data or {}).get("sms_code") or "").strip()
     box = _box(user_id)
     with box.lock:
         result = box.qq.password_login(
-            uin, password, low_login=low_login, ticket=ticket, randstr=randstr)
+            uin, password, low_login=low_login, ticket=ticket, randstr=randstr,
+            sms_code=sms_code)
         box.low_login = low_login
         box.game_ok = None
         if result.get("ok"):
@@ -97,18 +101,28 @@ def login(user_id: int, data: dict) -> dict:
             box.aid = ""
             box.sid = ""
             box.cap_cd = ""
+            box.phone = ""
         elif result.get("captcha"):
             box.phase = "captcha"
             box.msg = result.get("msg") or "请完成滑动验证"
             box.aid = str(result.get("aid") or "")
             box.sid = str(result.get("sid") or "")
             box.cap_cd = str(result.get("cap_cd") or "")
+            box.phone = ""
+        elif result.get("sms"):
+            box.phase = "sms"
+            box.msg = result.get("msg") or "请先发送验证码，收到短信后填进去再提交。"
+            box.phone = str(result.get("phone") or "")
+            box.aid = ""
+            box.sid = ""
+            box.cap_cd = ""
         else:
             box.phase = "fail"
             box.msg = result.get("msg") or "密码登录失败"
             box.aid = ""
             box.sid = ""
             box.cap_cd = ""
+            box.phone = ""
         log.info("密码登录测试：%s %s", citydb.username_of(user_id), box.msg)
         return _view(box)
 
@@ -119,7 +133,7 @@ def check(user_id: int) -> dict:
         box.game_ok = box.qq.is_valid() == TICKET_OK
         if box.game_ok:
             box.qq._save_cookies()
-        if box.phase != "captcha":
+        if box.phase not in ("captcha", "sms"):
             box.msg = "游戏页认这张票" if box.game_ok else "游戏页不认这张票"
         return _view(box)
 
@@ -140,6 +154,20 @@ def clear(user_id: int) -> dict:
         box.aid = ""
         box.sid = ""
         box.cap_cd = ""
+        box.phone = ""
+        return _view(box)
+
+
+def send_sms(user_id: int) -> dict:
+    box = _box(user_id)
+    with box.lock:
+        result = box.qq.send_login_sms()
+        if result.get("ok"):
+            box.phase = "sms"
+            box.msg = result.get("msg") or "短信已发送，请查看手机"
+        else:
+            box.phase = "sms" if box.phase == "sms" else box.phase
+            box.msg = result.get("msg") or "短信没有发出"
         return _view(box)
 
 
