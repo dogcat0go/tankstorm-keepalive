@@ -52,6 +52,7 @@ const props = defineProps({
   runTrainAll: { type: Function, required: true },
   runSkill: { type: Function, required: true },
   runStone: { type: Function, required: true },
+  runFindUid: { type: Function, required: true },
   wargame: { type: Object, default: () => ({}) },
   runWargame: { type: Function, required: true },
   runWargameRetreat: { type: Function, required: true },
@@ -124,6 +125,8 @@ const tributeJob = computed(() => props.jobs.find((it) => it.kind === "tribute")
 const trainJob = computed(() => props.jobs.find((it) => it.kind === "train_book") || null);
 const skillJob = computed(() => props.jobs.find((it) => it.kind === "skill_book") || null);
 const stoneJob = computed(() => props.jobs.find((it) => it.kind === "stone") || null);
+const findJob = computed(() => props.jobs.find((it) => it.kind === "find_uid") || null);
+const findUid = ref("");
 const fundJob = computed(() => props.jobs.find((it) => it.kind === "fund") || null);
 const wgJob = computed(() => props.jobs.find((it) => it.kind === "wargame") || null);
 const arenaJob = computed(() => props.jobs.find((it) => it.kind === "arena") || null);
@@ -224,6 +227,16 @@ function occupyText(occ) {
     <p v-if="dailyQq">攻打 QQ {{ dailyQq }}</p>
     <p v-else class="muted">还没绑定攻打 QQ。按页面上方的步骤点登录并扫码。一个登录账号只绑一个攻打号，这里的活动用那个号做。</p>
     <p class="muted">由这个账号的攻打线程执行，不另开连接。开关和日常任务是同一个。</p>
+    <details class="campaign-box">
+      <summary>全图找人</summary>
+      <form class="lock-row" @submit.prevent="runFindUid(findUid).catch((e) => showErr(e.message))">
+        <span class="switch">全图找人</span>
+        <label>用户 UID<input v-model="findUid" inputmode="numeric" required /></label>
+        <button type="submit">开始扫描</button>
+      </form>
+      <p v-if="findJob" class="find-result">{{ findJob.status }} {{ findJob.detail }}<button v-if="findJob.status === '排队' || findJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(findJob).catch((e) => showErr(e.message))">关停</button></p>
+      <p class="muted">用这个账号绑定的攻打号扫，不用扫描号。每个国家的首都，以及和首都相邻的城，都不扫。其余每座城只看第 1 页。一次打开 5 座城，回包到了再看下一批。找到就停，结果写在上面。</p>
+    </details>
     <details class="campaign-box">
       <summary>一键献礼</summary>
       <form class="lock-row" @submit.prevent="runTribute().catch((e) => showErr(e.message))">

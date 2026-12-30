@@ -3084,6 +3084,16 @@ def _run_one_daily(rec, sock, config, beater, job) -> None:
                 ok, why = daily.egg_probe(rec, sock, on_progress=_show)
                 _show(why)
                 citydb.finish_daily_job(job["id"], "done" if ok else "failed", why)
+            elif kind == "find_uid":
+                from . import map_find
+                if not citydb.base_tier(citydb.user_tier(job.get("user_id") or 0)):
+                    citydb.finish_daily_job(job["id"], "failed", "活动助手需要高级pro订阅")
+                    return
+                ok, why = map_find.find_uid(
+                    rec, sock, config, params.get("uid"),
+                    on_progress=_show, beat=beater)
+                _show(why)
+                citydb.finish_daily_job(job["id"], "done" if ok else "failed", why)
             elif kind in ("wish", "soul_token", "gift", "repair_drop", "soul", "badge", "donate",
                           "tribute", "train_book", "skill_book", "stone"):
                 if not citydb.base_tier(citydb.user_tier(job.get("user_id") or 0)):
@@ -3329,7 +3339,7 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
         "daily", "pve", "fund", "guild_camp", "camp_reward", "camp_print", "guild_claim", "strike", "egg", "wargame",
         "arena", "world",
         "wish", "soul_token", "gift", "repair_drop", "soul", "badge", "donate", "tribute",
-        "train_book", "skill_book", "stone",
+        "train_book", "skill_book", "stone", "find_uid",
         "chest", "cards", "clean", "drop",
         "haoyin", "admiral", "admiral10", "agent10", "box_mid", "box_high",
         "pick_general", "pick_staff", "pick_lab", "pick_auto", "lab50", "lab10", "plant50", "auto50",
@@ -3340,7 +3350,7 @@ def _attack_orders(rec, sock, spec, ctx, beater, config) -> int:
         if kind in ("daily", "pve", "fund", "guild_camp", "camp_reward", "camp_print", "guild_claim", "strike", "egg", "wargame",
                     "arena", "world",
                     "wish", "soul_token", "gift", "repair_drop", "soul", "badge", "donate", "tribute",
-                    "train_book", "skill_book", "stone", "chest", "blueprint"):
+                    "train_book", "skill_book", "stone", "find_uid", "chest", "blueprint"):
             return "daily"
         if kind == "blast":
             return "blast"
