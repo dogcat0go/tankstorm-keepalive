@@ -225,8 +225,7 @@ function occupyText(occ) {
   <section>
     <h2>活动助手</h2>
     <p v-if="dailyQq">攻打 QQ {{ dailyQq }}</p>
-    <p v-else class="muted">还没绑定攻打 QQ。按页面上方的步骤点登录并扫码。一个登录账号只绑一个攻打号，这里的活动用那个号做。</p>
-    <p class="muted">由这个账号的攻打线程执行，不另开连接。开关和日常任务是同一个。</p>
+    <p v-else class="muted">还没绑定攻打 QQ。先在上方登录并扫码。</p>
     <details class="campaign-box">
       <summary>全图找人</summary>
       <form class="lock-row" @submit.prevent="runFindUid(findUid).catch((e) => showErr(e.message))">
@@ -235,7 +234,7 @@ function occupyText(occ) {
         <button type="submit">开始扫描</button>
       </form>
       <p v-if="findJob" class="find-result">{{ findJob.status }} {{ findJob.detail }}<button v-if="findJob.status === '排队' || findJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(findJob).catch((e) => showErr(e.message))">关停</button></p>
-      <p class="muted">用这个账号绑定的攻打号扫，不用扫描号。每个国家的首都，以及和首都相邻的城，都不扫。其余每座城只看第 1 页。一次打开 5 座城，回包到了再看下一批。找到就停，结果写在上面。</p>
+      <p class="muted">输入 UID 后开始扫描。首都和相邻城不扫。找到后结果写在上面。</p>
     </details>
     <details class="campaign-box">
       <summary>一键献礼</summary>
@@ -244,7 +243,7 @@ function occupyText(occ) {
         <button type="submit">开始</button>
       </form>
       <p v-if="tributeJob">{{ tributeJob.status }} {{ tributeJob.detail }}<button v-if="tributeJob.status === '排队' || tributeJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(tributeJob).catch((e) => showErr(e.message))">关停</button></p>
-      <p class="muted">先打开献礼宝箱，再摧毁建筑修复卡，然后打开献礼徽章宝箱，捐献献礼徽章，最后按已保存的清理背包名单再清一次。没保存过就用默认名单。</p>
+      <p class="muted">按顺序做完献礼相关步骤，最后清理背包。</p>
     </details>
     <details class="campaign-box">
       <summary>公会战役</summary>
@@ -279,7 +278,7 @@ function occupyText(occ) {
       <p v-if="rewardJob">战役奖励 {{ rewardJob.status }} {{ rewardJob.detail }}<button v-if="rewardJob.status === '排队' || rewardJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(rewardJob).catch((e) => showErr(e.message))">关停</button></p>
       <p v-if="printJob">图纸 {{ printJob.status }} {{ printJob.detail }}<button v-if="printJob.status === '排队' || printJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(printJob).catch((e) => showErr(e.message))">关停</button></p>
       <p>体力 {{ liveText(thew) }} · 当前积分 {{ liveText(score) }}</p>
-      <p class="muted">进入这个页面会读一次体力和当前积分。只在周五 10:00 到周六 22:00（本机时间）进攻和领奖。点进攻就按体力打这一轮，不用等整轮日常。同一等级一直打，直到体力不够、体力不再下降或被拒绝。领奖励、领图纸单独发，不跟在进攻后面。等级记在这个登录账号上，没改过就用配置里的等级。</p>
+      <p class="muted">周五 10:00 到周六 22:00 可进攻和领奖。点进攻会打到体力不够。领奖励和领图纸要单独点。</p>
     </details>
     <details class="campaign-box">
       <summary>军事演习</summary>
@@ -300,7 +299,7 @@ function occupyText(occ) {
       <p>剩余次数 {{ liveText(wgBoard.token) }}<span v-if="occupyText(wgBoard.occupy)"> · {{ occupyText(wgBoard.occupy) }}</span>
         <button v-if="wgBoard.occupy && wgBoard.occupy.id" type="button" class="ghost" @click="runWargameRetreat(wgBoard.occupy.id).catch((e) => showErr(e.message))">撤退</button>
       </p>
-      <p class="muted">点刷新拉战争学院的演习场，顺序和游戏里一样，一页 10 个。等级选全部、查找留空时，页码和战争学院对得上。空场留在原来的位置。写出占领者的名字和战力。选一个人进攻，打完把结果写在上面。战报按双方写出第一阶段的剩余坦克、整体血量和耗时，并按路写出第一阶段各自的战斗时间；时间轴中间断开且当时两边都还有坦克，就再写出决战耗时和最终血量。火炮进阶品阶和发射间隔按路写在下面，没读到的一方留空。简易战报和深度解析都默认收着，点开再看表格、将领和参谋。打过的记录在个人中心的军事演习历史记录里。用的还是军事演习原来的查询和进攻。次数用完不发，停战和自己占的场不能点。本国的场可以点，服务器不让打会把原因返回来。</p>
+      <p class="muted">点刷新场地。选一个人进攻。战报默认收着，点开再看。打过的记录在个人中心。</p>
       <p v-if="!wgSites.length" class="muted">还没有场地。点刷新场地。</p>
       <p v-else-if="!wgShown.length" class="muted">这个筛选下没有人</p>
       <div v-else class="wide">
@@ -355,7 +354,7 @@ function occupyText(occ) {
       </form>
       <p v-if="strikeJob">{{ strikeJob.status }} {{ strikeJob.detail }}<button v-if="strikeJob.status === '排队' || strikeJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(strikeJob).catch((e) => showErr(e.message))">关停</button></p>
       <p>剩余次数 {{ liveText(strikeLeft) }}</p>
-      <p class="muted">进入这个页面会读一次剩余次数。点下去会一直打，直到服务器上的剩余次数变成 0。没出奖励也继续打。次数没有下降不算打中。这次打开回包里没有活动起止时间。不领圈数奖励。</p>
+      <p class="muted">点打击会打到次数用完。不领圈数奖励。</p>
     </details>
     <details class="campaign-box">
       <summary>成就拨款</summary>
@@ -373,7 +372,7 @@ function occupyText(occ) {
       </form>
       <p v-if="fundJob">{{ fundJob.status }} {{ fundJob.detail }}<button v-if="fundJob.status === '排队' || fundJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(fundJob).catch((e) => showErr(e.message))">关停</button></p>
       <p v-if="fundNote" class="muted">{{ fundNote }}</p>
-      <p class="muted">每次拨款前先打开背包里的资源包，包括 1000 万资源包。1000 万资源包打开后是 1000 万金属卡和 1000 万石油卡各 1 张，再和其他面额的资源卡一起，从小到大按仓库一次能吃下的张数批量用掉。某种没有，或这一批没开成，就减少张数再试，减到 1 张还不行，这种就停，换下一种。次数 1 到 999。一键循环按上面的顺序，一栋一直拨到被拒，再拨下一栋，不回头。</p>
+      <p class="muted">次数 1 到 999。一键循环会按顺序把每栋拨到不能再拨。</p>
     </details>
     <details class="campaign-box">
       <summary>欢乐砸彩蛋</summary>
@@ -384,7 +383,7 @@ function occupyText(occ) {
       <p v-if="eggJob">{{ eggJob.status }} {{ eggJob.detail }}<button v-if="eggJob.status === '排队' || eggJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(eggJob).catch((e) => showErr(e.message))">关停</button></p>
       <p v-if="eggNote" class="muted">{{ eggNote }}</p>
       <p>还可以开 {{ liveText(eggLeft) }} 个</p>
-      <p class="muted">进入这个页面会读一次剩余数量。点下去会一直砸，直到剩余变成 0。每砸一个消耗 1 个物品 10015，得到 1 张 200 万石油卡。</p>
+      <p class="muted">全部砸开。每个消耗 1 个金锤，得到 1 张 200 万石油卡。</p>
     </details>
     <details class="campaign-box">
       <summary>许愿树</summary>
@@ -394,7 +393,7 @@ function occupyText(occ) {
         <button type="submit">抽奖</button>
       </form>
       <p v-if="wishJob">{{ wishJob.status }} {{ wishJob.detail }}<button v-if="wishJob.status === '排队' || wishJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(wishJob).catch((e) => showErr(e.message))">关停</button></p>
-      <p class="muted">先开一次面板，再按填写的次数抽。次数 1 到 999。</p>
+      <p class="muted">按填写的次数抽。次数 1 到 999。</p>
     </details>
     <details v-if="soulTokenOn" class="campaign-box">
       <summary>军魂领悟令</summary>
@@ -404,7 +403,7 @@ function occupyText(occ) {
         <button type="submit">购买</button>
       </form>
       <p v-if="soulTokenJob">{{ soulTokenJob.status }} {{ soulTokenJob.detail }}<button v-if="soulTokenJob.status === '排队' || soulTokenJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(soulTokenJob).catch((e) => showErr(e.message))">关停</button></p>
-      <p class="muted">先开活动面板，再按填写的个数买。每个发 type=10、index=2、activetype=2、num=1。这次抓包每个花 20 勋章。个数 1 到 999。</p>
+      <p class="muted">按填写的个数买。每个花 20 勋章。个数 1 到 999。</p>
     </details>
     <details class="campaign-box">
       <summary>献礼宝箱</summary>
@@ -413,7 +412,7 @@ function occupyText(occ) {
         <button type="submit">全部打开</button>
       </form>
       <p v-if="giftJob">{{ giftJob.status }} {{ giftJob.detail }}<button v-if="giftJob.status === '排队' || giftJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(giftJob).catch((e) => showErr(e.message))">关停</button></p>
-      <p class="muted">把背包里的 30156 献礼宝箱打开。物品槽不写进任务，执行时按清理背包从当前背包读取。一次最多 999 个，还有就接着开。</p>
+      <p class="muted">打开背包里的献礼宝箱。</p>
     </details>
     <details class="campaign-box">
       <summary>建筑修复卡</summary>
@@ -422,7 +421,7 @@ function occupyText(occ) {
         <button type="submit">全部摧毁</button>
       </form>
       <p v-if="dropJob">{{ dropJob.status }} {{ dropJob.detail }}<button v-if="dropJob.status === '排队' || dropJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(dropJob).catch((e) => showErr(e.message))">关停</button></p>
-      <p class="muted">把背包里的 10127 建筑修复卡摧毁，不修复建筑。物品槽不写进任务，执行时按清理背包从当前背包读取。一次 99 张，直到没有。</p>
+      <p class="muted">摧毁背包里的建筑修复卡，不修复建筑。</p>
     </details>
     <details class="campaign-box">
       <summary>将魂兑换</summary>
@@ -432,7 +431,7 @@ function occupyText(occ) {
         <button type="submit">兑换</button>
       </form>
       <p v-if="soulJob">{{ soulJob.status }} {{ soulJob.detail }}<button v-if="soulJob.status === '排队' || soulJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(soulJob).catch((e) => showErr(e.message))">关停</button></p>
-      <p class="muted">每次发 type=-1、free=1、credit=900。按填写的次数兑，没有回包或被拒就当已经兑完。次数 1 到 999。</p>
+      <p class="muted">按填写的次数兑换。次数 1 到 999。</p>
     </details>
     <details class="campaign-box">
       <summary>献礼徽章宝箱</summary>
@@ -441,7 +440,7 @@ function occupyText(occ) {
         <button type="submit">全部打开</button>
       </form>
       <p v-if="badgeJob">{{ badgeJob.status }} {{ badgeJob.detail }}<button v-if="badgeJob.status === '排队' || badgeJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(badgeJob).catch((e) => showErr(e.message))">关停</button></p>
-      <p class="muted">把背包里的 30157 献礼徽章宝箱打开。物品槽不写进任务，执行时按清理背包从当前背包读取。一次最多 999 个。</p>
+      <p class="muted">打开背包里的献礼徽章宝箱。</p>
     </details>
     <details class="campaign-box">
       <summary>捐献献礼徽章</summary>
@@ -450,7 +449,7 @@ function occupyText(occ) {
         <button type="submit">捐献</button>
       </form>
       <p v-if="donateJob">{{ donateJob.status }} {{ donateJob.detail }}<button v-if="donateJob.status === '排队' || donateJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(donateJob).catch((e) => showErr(e.message))">关停</button></p>
-      <p class="muted">直接发 type=2、activeType=1，不先开面板。</p>
+      <p class="muted">捐献背包里的献礼徽章。</p>
     </details>
     <details class="campaign-box">
       <summary>英雄训练册</summary>
@@ -461,7 +460,7 @@ function occupyText(occ) {
         <button type="button" @click="runTrainAll().catch((e) => showErr(e.message))">抽光</button>
       </form>
       <p v-if="trainJob">{{ trainJob.status }} {{ trainJob.detail }}<button v-if="trainJob.status === '排队' || trainJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(trainJob).catch((e) => showErr(e.message))">关停</button></p>
-      <p class="muted">给一个正在训练的英雄用填写的本数，1 到 999。抽光会把背包里的训练册用完，一次最多 999 本。没有正在训练的英雄不发。</p>
+      <p class="muted">给正在训练的英雄用填写的本数。抽光会用完背包里的训练册。</p>
     </details>
     <details class="campaign-box">
       <summary>参谋技能书</summary>
@@ -471,7 +470,7 @@ function occupyText(occ) {
         <button type="submit">合成</button>
       </form>
       <p v-if="skillJob">{{ skillJob.status }} {{ skillJob.detail }}<button v-if="skillJob.status === '排队' || skillJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(skillJob).catch((e) => showErr(e.message))">关停</button></p>
-      <p class="muted">按背包里这一级的一半合成。等级 1 到 10，1 到 7 级是 10143 起，8 到 10 级是 10245 起。不足两本不发。</p>
+      <p class="muted">两本合成一本。等级 1 到 10。不足两本不能合成。</p>
     </details>
     <details class="campaign-box">
       <summary>购买保护石</summary>
@@ -481,14 +480,14 @@ function occupyText(occ) {
         <button type="submit">购买</button>
       </form>
       <p v-if="stoneJob">{{ stoneJob.status }} {{ stoneJob.detail }}<button v-if="stoneJob.status === '排队' || stoneJob.status === '正在做'" type="button" class="ghost" @click="cancelJob(stoneJob).catch((e) => showErr(e.message))">关停</button></p>
-      <p class="muted">按填写的次数一次买完。商店 1112，每个花费 2，得到物品 50009。次数 1 到 999。这次抓包里勋章和功勋没有变化。</p>
+      <p class="muted">按次数购买保护石。每个花费 2。次数 1 到 999。</p>
     </details>
     <details class="campaign-box" @toggle="onItemToggle">
       <summary>道具表</summary>
       <form class="lock-row" @submit.prevent>
         <label>查找<input v-model="itemQuery" placeholder="编号或名称" /></label>
       </form>
-      <p class="muted">共 {{ itemRows.length }} 条。输入编号或名称后列出，一次最多 40 条。自选包后面写着可以开出的道具。</p>
+      <p class="muted">输入编号或名称查找。共 {{ itemRows.length }} 条。</p>
       <p v-if="itemQuery.trim() && !itemHits.length" class="muted">没有这个道具</p>
       <p v-for="it in itemHits" :key="it.id"><b>{{ it.id }}</b> {{ it.name }}<span class="muted"> {{ it.desc }}</span></p>
       <div v-if="newItems.length" class="item-part">

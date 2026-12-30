@@ -1007,7 +1007,7 @@ onUnmounted(() => {
         <button type="button" role="tab" :aria-selected="sheet === 'desk'" :class="{ ghost: sheet !== 'desk' }" @click="sheet = 'desk'">指挥测试</button>
       </div>
       <template v-if="sheet === 'members'">
-      <p class="muted">看每个登录账号自己改过的配置。清空后回到默认，档位、有效期、管理、攻打 QQ 和超级强攻拒绝上限不动。点「会员等级」可以改成初级、中级、高级、高级pro 或监控。监控不绑定攻打 QQ，进来可以查敌人页码和监控敌人。点「有效期」可以设为过期、延长一个月，或改成指定日期。点「改密码」给忘记密码的成员设一个新密码，这个账号已有的登录会退出，之后用新密码登录。过期账号默认不显示，有效期当天仍然有效，没填有效期的一直显示。每页 20 个，点表头可以排序。创建账号不带管理权限，有效期留空就是不限期。删除会连订单、订阅和登录一起去掉，当前登录的管理员不能删自己。</p>
+      <p class="muted">点会员等级、有效期或改密码即可修改。过期账号默认不显示。删除会去掉这个账号的订单和订阅。</p>
       <form class="filters" @submit.prevent="createMember()">
         <label>用户名<input v-model="newName" autocomplete="off" required /></label>
         <label>密码<input v-model="newPassword" type="password" autocomplete="new-password" required /></label>
@@ -1148,7 +1148,7 @@ onUnmounted(() => {
                   <p v-if="fightBusy === m.id" class="muted">读取中</p>
                   <p v-else-if="fightErr[m.id]" class="err">{{ fightErr[m.id] }}</p>
                   <template v-else-if="fightView[m.id]">
-                    <p class="muted">{{ fightView[m.id].username }} 的军事演习。同一对保留最近 10 场简易战报。最近一场留下将领和参谋，点深度解析看。时间是北京时间。</p>
+                    <p class="muted">{{ fightView[m.id].username }} 的军事演习。同一对手保留最近 10 场。</p>
                     <p v-if="fightView[m.id].note" class="muted">{{ fightView[m.id].note }}</p>
                     <template v-for="pair in fightSlice(m.id).rows" :key="pair.uid">
                       <p class="wg-saved">{{ pair.name || pair.uid }}</p>
@@ -1169,7 +1169,7 @@ onUnmounted(() => {
               <tr v-if="openMember === m.id">
                 <td colspan="7" class="member-cfg">
                   <p>最近登录</p>
-                  <p class="muted">记下登录时服务器看到的 IP、浏览器，以及这个浏览器自己的标记。网页拿不到网卡 MAC。同一个人换网络，IP 会变；同一个网络里的人，IP 可能一样。标记一样，就是同一个浏览器。</p>
+                  <p class="muted">记下登录时的 IP 和浏览器。标记一样，就是同一个浏览器。</p>
                   <p v-if="!loginView[m.id]" class="muted">读取中</p>
                   <p v-else-if="!loginView[m.id].length" class="muted">还没有登录记录。</p>
                   <p v-for="(row, i) in loginView[m.id] || []" :key="m.id + '-login-' + i">{{ row.at }} · {{ row.ip }} · {{ row.browser }} · 标记 {{ row.device }}</p>
@@ -1197,12 +1197,12 @@ onUnmounted(() => {
                     <input type="checkbox" :checked="!!m.watch_on" @change="saveWatch(m, $event)" />
                     监控敌人
                   </label>
-                  <p class="muted">默认关。管理员始终可用。勾上后这个账号也能看到并使用监控敌人，仍然要绑定攻打 QQ。查页码不在这里开，把会员等级改成监控。</p>
+                  <p class="muted">默认关。勾上后这个账号也能用监控敌人。查页码要把会员等级改成监控。</p>
                   <label class="choice">
                     <input type="checkbox" :checked="!!m.soul_token_on" @change="saveSoulToken(m, $event)" />
                     军魂领悟令
                   </label>
-                  <p class="muted">默认关。管理员始终可用。勾上后这个账号也能在活动助手里看到并购买军魂领悟令。</p>
+                  <p class="muted">默认关。勾上后这个账号也能购买军魂领悟令。</p>
                   <form class="storm-cap" @submit.prevent="saveStormCap(m)">
                     <label>每日上限
                       <input v-model="m.storm_cap_text" inputmode="numeric" placeholder="不拒绝" />
@@ -1211,7 +1211,7 @@ onUnmounted(() => {
                     <span v-if="stormErr[m.id]" class="err">{{ stormErr[m.id] }}</span>
                     <span v-else class="muted">{{ stormNotes[m.id] }}</span>
                   </form>
-                  <p class="muted">登录账号默认不拒绝。留空或填 0 都不自动拒绝；填 0 时，这个登录账号绑定的攻打 QQ 一律不拒绝。只有这里填了大于 0 的次数才会拒绝，按北京时间每天 0 点重新计算。成功发出拒绝才算一次，达到上限后这个登录账号今天不再自动拒绝。</p>
+                  <p class="muted">留空或填 0 都不自动拒绝。填大于 0 的次数后，每天最多拒绝这么多次。</p>
                 </td>
               </tr>
             </template>
@@ -1223,7 +1223,7 @@ onUnmounted(() => {
       </template>
       <template v-else-if="sheet === 'scan'">
         <h2>扫描号</h2>
-        <p class="muted">每个扫描号一条。进程还在时显示在线、登录中或正在等扫码。进程停了显示掉线。收到超级强攻就在这条连接上拒绝，今天拒绝了几次写在强攻这一列。</p>
+        <p class="muted">每个扫描号一条。在线、登录中或掉线都会写在这里。今天拒绝了几次超级强攻写在强攻这一列。</p>
         <div class="wide" v-if="scanLogin && (scanLogin.accounts || []).length">
           <table class="fighters">
             <thead>
@@ -1243,7 +1243,7 @@ onUnmounted(() => {
           </table>
         </div>
         <h2>扫描号登录</h2>
-        <p class="muted">只显示扫描进程正在等的那一张。用扫描号的手机 QQ 对着屏幕扫，不要把图存进同一部手机的相册再扫。大约两分钟过期，过期后进程会换一张，这里跟着换。</p>
+        <p class="muted">用扫描号的手机 QQ 对着屏幕扫，不要把图存进相册再扫。大约两分钟过期，过期后会换成新的。</p>
         <p v-if="scanErr" class="err">{{ scanErr }}</p>
         <p v-else-if="!scanLogin" class="muted">正在看扫描号的登录状态。</p>
         <template v-else>
@@ -1256,7 +1256,7 @@ onUnmounted(() => {
           <label>间隔秒<input v-model="scanGap" inputmode="numeric" required /></label>
           <label>停扫开始<input v-model="quietStart" type="time" /></label>
           <label>停扫结束<input v-model="quietEnd" type="time" /></label>
-          <p class="muted">北京时间。例如 01:00 到 05:00 这段不翻页，游戏连接保持。23:00 到 05:00 这样跨过零点也可以。两个都空着就是全天扫。页码从 0 起，含结束页；订阅页面上的页数要减 1。一座城可以写多段，用分号隔开，例如 0-10; 20-30; 200-230。挨着或重叠的段会并成一段。</p>
+          <p class="muted">北京时间。两个都空着就是全天扫。页码从 0 起。一座城可以写多段，用分号隔开，例如 0-10; 20-30。</p>
           <p v-if="scanQuiet">现在处于停扫时段，扫描会跳过。</p>
           <table class="scan">
             <thead>
@@ -1276,7 +1276,7 @@ onUnmounted(() => {
               </tr>
             </tbody>
           </table>
-          <p v-if="!scanRanges.length" class="muted">还没有城市。加上之后，扫描进程按这里的页范围翻。</p>
+          <p v-if="!scanRanges.length" class="muted">还没有城市。加上之后按这里的页范围扫描。</p>
           <p>
             <button type="button" class="ghost" @click="addScanCity">加一座城</button>
             <button type="submit">保存扫描安排</button>
@@ -1286,7 +1286,7 @@ onUnmounted(() => {
       </template>
       <template v-else-if="sheet === 'feature'">
         <h2>新功能</h2>
-        <p class="muted">这里是唯一的新功能推送，军事演习说明也在这条里改。说明用 Markdown，右侧是预览。图片地址单独一行就会显示成图片，也可以写成 ![](地址)。选定会员等级，再点推送。只给这一档看，不包含更高或更低的档。点「确认」之后记在这个登录账号上。再推一次，看过的人也会再看到。</p>
+        <p class="muted">选定会员等级后点推送。只给这一档看。再推一次，看过的人也会再看到。</p>
         <form class="stack feature-form" @submit.prevent="saveFeature()">
           <label>标题<input v-model="featureTitle" maxlength="80" /></label>
           <label>会员等级
@@ -1338,7 +1338,7 @@ onUnmounted(() => {
         <p v-else-if="logBusy && !logView" class="muted">正在读日志。</p>
         <template v-if="logView">
           <p>登录账号：{{ accountLine(logView.accounts) }}</p>
-          <p class="muted">留空 UID 的是清城。同一条过了分钟再排队，就是空城再打。打完、空了、还有打不过的人，都按这个分钟再来。城里没人时人留在原地。人已经在要退到的城里就不再移动。当前说明写在订单上，每一次再打写在运行日志里。空城再打：{{ clearWaitLine(logView.accounts) }}。</p>
+          <p class="muted">留空 UID 的是清城。空城再打：{{ clearWaitLine(logView.accounts) }}。</p>
           <h3>提交的攻打</h3>
           <div class="wide qq-orders" v-if="logView.orders.length">
             <table>
@@ -1383,7 +1383,7 @@ onUnmounted(() => {
         </template>
       </template>
       <template v-else>
-      <p class="muted">每 5 秒刷新。每个攻打 QQ 一条线程，票据在对应的 cookie 文件里。登录账号过期后，这条默认也不显示。每页 20 个，点表头可以排序。点「日志」看这个号提交的攻打和对应日志。</p>
+      <p class="muted">每 5 秒刷新。过期账号默认不显示。点「日志」看这个号的攻打记录。</p>
       <form class="filters" @submit.prevent>
         <label>搜索<input v-model="fighterQ" placeholder="账号或 QQ" /></label>
         <label>区服

@@ -6664,9 +6664,9 @@ def _equip_phrase(data: dict) -> str:
     if st == "send":
         return "正在读装备栏"
     if st == "wait":
-        return "正在等攻打线程"
+        return "正在等攻打号"
     if st == "miss" and int(data.get("n") or 0) < EQUIP_ASK_TRIES:
-        return "正在等攻打线程"
+        return "正在等攻打号"
     if st == "miss":
         return "这次没读到装备栏"
     return ""

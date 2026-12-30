@@ -235,15 +235,14 @@ function resText(n) {
   <section ref="page" class="base-page">
     <h2>基地战</h2>
     <p v-if="dailyQq">攻打 QQ {{ dailyQq }}</p>
-    <p v-else class="muted">还没绑定攻打 QQ。按页面上方的步骤点登录并扫码。一个登录账号只绑一个攻打号，这里的制造用那个号做。</p>
-    <p class="muted">由这个账号的攻打线程执行，不另开连接。兵营和战车工厂按剩余时间排下一次快速制造，免费线默认 600 秒。开资源卡、清理背包和摧毁物品也在这条线程上做。</p>
+    <p v-else class="muted">还没绑定攻打 QQ。先在上方登录并扫码。</p>
     <h2>基地内资源</h2>
     <p>金属 {{ resText(metal) }} · 石油 {{ resText(oil) }}</p>
     <p>勋章 {{ resText(credit) }} · 人口 {{ resText(pop) }}</p>
     <p>高级将领卡 {{ resText(cards.general) }} · 参谋卡 {{ resText(cards.staff) }} · 实验卡 {{ resText(cards.lab) }} · 工厂探索卡 {{ resText(cards.plant) }} · 自动化探索卡 {{ resText(cards.auto) }} · 豪饮卡 {{ resText(cards.drink) }} · 紫色特工令 {{ resText(cards.agent) }}</p>
     <p>中级补给箱 {{ resText(cards.box_mid) }} · 中级钥匙 {{ resText(cards.box_mid_key) }} · 高级补给箱 {{ resText(cards.box_high) }} · 高级钥匙 {{ resText(cards.box_high_key) }}</p>
     <p>招募卡自选 {{ resText(cards.recruit) }} · 探索卡自选 {{ resText(cards.explore) }}</p>
-    <p class="muted">进入这一页就读攻打号背包里的这几种卡。开卡、换自选包或抽卡之后，剩余张数会跟着背包更新。还没收到就显示还没读到。</p>
+    <p class="muted">进入这一页会读取这些卡的剩余张数。</p>
     <fieldset class="locked-area">
       <details class="campaign-box">
         <summary>使用物品</summary>
@@ -262,7 +261,7 @@ function resText(n) {
             <button type="submit" class="ghost">保存</button>
             <span v-if="cardNote" class="muted">{{ cardNote }}</span>
           </form>
-          <p class="muted">资源包整叠打开，每张变成金属卡和石油卡各 1 张。1000 万资源包打开后是 1000 万金属卡和 1000 万石油卡。然后再按面额从小到大开勾上的资源卡。同一种按仓库一次能吃下的张数批量开。某种没有，或这一批没开成，就减少张数再试，减到 1 张还不行，这种就停，换下一种。保存后下次进来还是这份。</p>
+          <p class="muted">先打开资源包，再开勾上的资源卡。保存后下次进来还是这份。</p>
         </FoldPart>
         <FoldPart title="清理背包">
           <form class="lock-row" @submit.prevent="runClean(cleanPicked.slice()).catch((e) => showErr(e.message))">
@@ -279,7 +278,7 @@ function resText(n) {
             <button type="submit" class="ghost">保存</button>
             <span v-if="cleanNote" class="muted">{{ cleanNote }}</span>
           </form>
-          <p class="muted">勾上的按背包数量整叠使用。战略自选宝箱平均分成 10064、10065、10066、10067，坦克研究宝箱平均分成 10088、10087，余数给前面的选项。先开宝箱，再使用开出来的军魂卡。背包里没有的跳过。保存后下次进来还是这份。做完后，最近执行里的收益可以展开和收起。</p>
+          <p class="muted">勾上的按背包数量使用。自选宝箱会平均分开。保存后下次进来还是这份。</p>
         </FoldPart>
         <FoldPart title="摧毁物品">
           <form class="lock-row" @submit.prevent="runDrop(dropPicked.slice()).catch((e) => showErr(e.message))">
@@ -296,7 +295,7 @@ function resText(n) {
             <button type="submit" class="ghost">保存</button>
             <span v-if="dropNote" class="muted">{{ dropNote }}</span>
           </form>
-          <p class="muted">勾上的按背包数量摧毁，一次最多 99 张。布防图不建造，建筑修复卡不修复。背包里没有的跳过。保存后下次进来还是这份。做完后，最近执行里的收益可以展开和收起。</p>
+          <p class="muted">勾上的按背包数量摧毁。布防图不建造，建筑修复卡不修复。保存后下次进来还是这份。</p>
         </FoldPart>
         <FoldPart title="抽卡">
           <form class="lock-row" @submit.prevent="runDraw('haoyin', drinkCount).catch((e) => showErr(e.message))">
@@ -323,7 +322,7 @@ function resText(n) {
             <label>数量<input v-model="agentCount" class="mins" inputmode="numeric" required /></label>
             <button type="submit">抽取</button>
           </form>
-          <p class="muted">数量是要消耗的卡。豪饮用物品 10061，一张抽一次。高级将领用物品 10020，单抽一张一次。紫色特工令用物品 10095，十连一次用 10 个。十连按数量除以 10 向下取整。不够就停，并写出剩余张数。回包里会单独写出这次得到的紫色特工令个数。1 到 99999，十连至少 10 张。点下去会先确认卡和张数。做完后，最近执行里的收益可以展开和收起。</p>
+          <p class="muted">数量是要消耗的卡。十连至少 10 张。不够就停。点下去会先确认。</p>
         </FoldPart>
         <FoldPart title="补给箱">
           <form class="lock-row" @submit.prevent="runBox('box_mid', boxMidCount).catch((e) => showErr(e.message))">
@@ -338,7 +337,7 @@ function resText(n) {
             <label>数量<input v-model="boxHighCount" class="mins" inputmode="numeric" required /></label>
             <button type="submit">开启</button>
           </form>
-          <p class="muted">数量是要开的箱子个数。中级箱 60002 配钥匙 10038，高级箱 60003 配钥匙 10039。这两样在装备栏，进这一页时读一次。开完之后数量会跟着变。一次各扣 10。箱子或钥匙不够 10 就停。25 个开 2 次、用 20 个箱子和 20 把钥匙。点下去会先确认。</p>
+          <p class="muted">数量是要开的箱子个数。一次开 10 个，不够 10 就停。点下去会先确认。</p>
         </FoldPart>
         <FoldPart title="换卡">
           <form class="lock-row" @submit.prevent="runPick('pick_general', generalCount).catch((e) => showErr(e.message))">
@@ -365,7 +364,7 @@ function resText(n) {
             <label>数量<input v-model="autoCount" class="mins" inputmode="numeric" required /></label>
             <button type="submit">兑换</button>
           </form>
-          <p class="muted">招募自选包换成高级将领卡或参谋卡，探索自选包换成实验卡或自动化探索卡。数量是要换出的张数，也是消耗的包数。点下去会先确认。</p>
+          <p class="muted">数量是要换出的张数。点下去会先确认。</p>
         </FoldPart>
         <FoldPart title="探索">
           <form class="lock-row" @submit.prevent="runLab50(lab50Count).catch((e) => showErr(e.message))">
@@ -393,7 +392,7 @@ function resText(n) {
             <button type="submit">探索</button>
           </form>
           <p v-if="err && errAt === 'base' && err.includes('数量不足')" class="err">{{ err }}</p>
-          <p class="muted">实验室 50 连一次用 50 张实验室探索卡，10 连一次用 10 张。工厂 50 连一次用 50 张工厂探索卡。自动化探索 50 连一次用 50 张自动化探索卡。次数默认 1。点下去会先确认。背包不够这次要的张数时，提示数量不足，不发，也不扣勋章。</p>
+          <p class="muted">50 连一次用 50 张卡，10 连一次用 10 张。卡不够会提示数量不足。点下去会先确认。</p>
         </FoldPart>
       </details>
       <details class="campaign-box">
@@ -406,7 +405,7 @@ function resText(n) {
             <label>数量<input v-model="count" class="mins" inputmode="numeric" required /></label>
             <button type="submit">开始制造</button>
           </form>
-          <p class="muted">按这个数量循环。兵营里已经在造爆破兵时，直接快速制造，不再开工。剩余时间算出 0 勋章才加速，credit 固定写 0。要花勋章就停在这一只，不发。大厅蓝钻大约要等剩余降到 600 秒。消耗金属和石油。数量 1 到 399。已经在造的那一只，加速回包里有新兵才算进数量。旧队列时间走完了不算。</p>
+          <p class="muted">按这个数量制造。只在不用勋章时加速。数量 1 到 399。</p>
         </div>
         <div class="item-part">
           <h3>战车工厂</h3>
@@ -421,7 +420,7 @@ function resText(n) {
             <label>数量<input v-model="factoryCount" class="mins" inputmode="numeric" required /></label>
             <button type="submit">开始制造</button>
           </form>
-          <p class="muted">防空车是兵种 12，只在建筑类型 30 的战车工厂造。和兵营同一套：先生产，剩余时间算出 0 勋章才加速，credit 固定写 0。要花勋章就停在这一辆，不发。其他战车填兵种号，例如猛犸 45、T99 90。数量 1 到 399。</p>
+          <p class="muted">防空车直接造。其他战车填兵种号，例如猛犸 45、T99 90。只在不用勋章时加速。数量 1 到 399。</p>
         </div>
       </details>
     </fieldset>

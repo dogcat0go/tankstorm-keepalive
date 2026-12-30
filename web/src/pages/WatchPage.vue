@@ -58,14 +58,14 @@ defineProps({
       <label>用户 UID<input v-model="uid" inputmode="numeric" required /></label>
       <button type="submit">订阅</button>
     </form>
-    <p v-if="!me.region || me.region === 1" class="muted">这个 UID 第一次出现在扫描结果里，发一条。之后只有从不在这座城变成在线，再发一条。这一轮扫完还没见到，就记成不在这座城。</p>
+    <p v-if="!me.region || me.region === 1" class="muted">这个人第一次出现、或再次上线时，会发一条提醒。</p>
     <p v-if="me.remote_attack && (!me.region || me.region === 1)" class="lock-row">
       <label v-if="me.high_tier" class="switch">
         <input type="checkbox" :checked="autoLock" @change="saveAutoLock" />
         自动锁敌
       </label>
       <button type="button" class="ghost" @click="advanced = !advanced">{{ advanced ? "收起" : "高级配置" }}</button>
-      <span v-if="me.high_tier" class="muted">{{ autoLock ? "已打开。订阅的人在城里就排队攻打，打开时人已经在的，马上排一条。" : "已关闭。" }}这一单没打完就跳过，等这个人下次再出现才排。同一个人一直在城里，不会重复排。某一行的跳过打开时，自动锁敌不排这个人；还没开打的自动索敌单会停掉。关掉之后，人还在城里并且这一轮还没排过，就补排一条。人在城里时，这一行的索敌可以再排一条。</span>
+      <span v-if="me.high_tier" class="muted">{{ autoLock ? "已打开。订阅的人在城里就会排队攻打。" : "已关闭。" }}同一个人一直在城里，不会重复排。</span>
     </p>
     <div v-if="me.remote_attack && advanced && (!me.region || me.region === 1)" class="advanced">
       <form class="lock-row" @submit.prevent="saveLockCards().catch((e) => showErr(e.message))">
@@ -73,7 +73,7 @@ defineProps({
         <button type="submit">保存</button>
         <span class="muted">{{ lockNote }}</span>
       </form>
-      <p class="muted">只限制自动锁敌。最近 1 小时里最多开这么多张，用满就不再开，这一单跳过。手动攻打不占这个数。</p>
+      <p class="muted">只限制自动锁敌。1 小时内最多开这么多张，用满就跳过这一单。</p>
       <form class="lock-row retreat-row" @submit.prevent="saveRetreat().catch((e) => showErr(e.message))">
         <span class="switch">打完后退</span>
         <label class="choice"><input type="radio" value="off" v-model="retreatMode" />不后退</label>
@@ -91,7 +91,7 @@ defineProps({
         <button type="submit">保存</button>
         <span class="muted">{{ retreatNote }}</span>
       </form>
-      <p class="muted">只对自动锁敌。打完按上面的走法退。同城的索敌订单会连着打完再退；后续还是这座城时，有一单没打完也不退。人已经在所在国首都（编号第一位是国家、第二位是 1，例如法国是 6101 巴黎）时不再后退，也不会为了后退去开恢复卡。打开「没打成也后退」时，没打到人也会退一次。后退几座城是朝所选城市走这么远就停，不走进终点。退到指定城市是走进那座城，不打它。两种走法只能选一种。</p>
+      <p class="muted">只对自动锁敌。打完按上面的走法退。已在首都时不退。两种走法只能选一种。</p>
     </div>
     <p v-if="lockHint" class="muted">{{ lockHint }}</p>
     <p v-if="!items.length" class="muted">还没有订阅。</p>

@@ -69,7 +69,7 @@ onUnmounted(() => {
     <h3>扫码邀请</h3>
     <p v-if="!allowed" class="muted">扫码邀请需要高级pro。</p>
     <template v-else>
-      <p class="muted">最多邀请 {{ view.max || INVITE_MAX }} 个账号。请对方用自己的手机 QQ 扫屏幕上的码，不要把图存进相册再扫。扫上后这个 QQ 会登录并加入当前编队。扫到指挥者正在用的攻打 QQ 时不会入队，指挥者不会被踢下线。编队任务结束后，只让这些扫码进来的号退出游戏登录；这个 QQ 若还被别的网站账号共用，共用的游戏连接不会被强关。</p>
+      <p class="muted">最多邀请 {{ view.max || INVITE_MAX }} 个账号。请对方用自己的手机 QQ 扫屏幕上的码，不要把图存进相册再扫。</p>
       <p v-if="err" class="err">{{ err }}</p>
       <div class="desk-qr-slots">
         <div v-for="slot in view.slots" :key="slot.slot" class="desk-qr-slot">

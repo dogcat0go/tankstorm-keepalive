@@ -95,8 +95,8 @@ function toggleGuild(id, on) {
   <section>
     <h2>日常任务</h2>
     <p v-if="dailyQq">攻打 QQ {{ dailyQq }}</p>
-    <p v-else class="muted">还没绑定攻打 QQ。按页面上方的步骤点登录并扫码。一个登录账号只绑一个攻打号，这里的每一项都用那个号做。</p>
-    <p class="muted">由这个账号的攻打线程执行，不另开连接。正在打的那一单会先打完，然后做这项。后面的攻打单排在它后面。</p>
+    <p v-else class="muted">还没绑定攻打 QQ。先在上方登录并扫码。</p>
+    <p class="muted">正在打的那一单会先打完，然后再做日常。</p>
     <form class="lock-row" @submit.prevent="runDaily('daily', { stages: pveStages }).catch((e) => showErr(e.message))">
       <span class="switch">每日任务</span>
       <button type="submit">跑一轮</button>
@@ -107,7 +107,7 @@ function toggleGuild(id, on) {
       <button type="submit">保存</button>
       <span class="muted">{{ dailyAtNote }}</span>
     </form>
-    <p class="muted">按下面今日进度里打开的项做。开关记在这个登录账号上。今日次数记在这个攻打号上，换一个号单独算。填了时间就每天到点再跑一轮，留空不定时。标着恢复中的项不会执行。</p>
+    <p class="muted">按下面打开的项做。填了时间就每天到点再跑一轮，留空不定时。</p>
     <details class="campaign-box">
       <summary>征战世界</summary>
       <form class="campaign-line" @submit.prevent="runDaily('pve', { stages: pveStages }).catch((e) => showErr(e.message))">
@@ -133,7 +133,7 @@ function toggleGuild(id, on) {
           <span class="muted">今日 {{ it.done }}/{{ it.max }}</span>
         </span>
       </div>
-      <p class="muted">征战和命令行 --pve 同一套。填一个终点，就从当前关打到这一关。还没到就接着打，不重开。已经到了或超过，免费重开一次，再从第 1 关打到终点；打到了还有免费次数，再重开一次，再从第 1 关打。这一轮没打过就停，不再重开。一天最多 2 次。留空只打当前这一关。第三次、第4次排在每日领奖之后，清理背包再排在这两次后面，将领授勋和加强授勋排在清理背包后面；还在往终点打的这一轮先不做。第三次重开之后要从第 1 关打到终点，打完才发第4次；第4次也是重开后再打到终点。只重开没打完不算完成。第4次扣 100 勋章。第三次是付费重征。默认关。</p>
+      <p class="muted">填终点就从当前关打到这一关。留空只打当前这一关。一天最多重开 2 次。第 4 次扣 100 勋章。</p>
     </details>
     <form class="lock-row" @submit.prevent="addModo().catch((e) => showErr(e.message))">
       <span class="switch">刷摩多军团</span>
@@ -146,7 +146,7 @@ function toggleGuild(id, on) {
       <button type="submit">保存</button>
       <span class="muted">{{ modoAtNote }}</span>
     </form>
-    <p class="muted">按攻打号的国家，去离自己最近的一座摩多军团。先走进那座城，召唤支援兵，再打。召唤失败时用功勋补一轮支援兵，再召唤一次；紧接着还失败就停。恢复卡都在这一座用完。0 表示不用卡，行动力不够就停。提交后跳到国战助手，订单和进度都在那里。击退数量按 4 次扫荡算 1 个。要这个号已经挂机保活。填了时间就每天到点按这里的恢复卡数量再刷一轮，刷完再领一次国家宝箱。正在打的那一单会先打完。留空不定时。</p>
+    <p class="muted">去最近的一座摩多军团。恢复卡填 0 就不用卡。提交后到国战助手看进度。要先挂机保活。填了时间就每天到点再刷一轮。</p>
     <p v-if="dailyNote" class="muted">{{ dailyNote }}</p>
     <p v-if="err && errAt === 'daily'" class="err">{{ err }}</p>
     <details class="guild-fold">
@@ -158,7 +158,7 @@ function toggleGuild(id, on) {
         <span v-else class="muted">今日参与 {{ guildBoard.finish }}/{{ guildBoard.cap }} · {{ guildClaimable ? "身上 " + guildClaimable + " 条可以领" : "现在不能领奖" }}</span>
       </summary>
       <FoldPart title="配置">
-        <p class="muted">先选任务，再勾这一项要接的星级。星级就是等级，说明写在星级旁边。没改过时勾着现在会接的：4 星和 5 星，不接摧毁基地、战争令牌、探索、消耗勋章、公会捐献。保存后下一轮按这份来。领奖不看这份勾选，整队做完仍会领。</p>
+        <p class="muted">先选任务，再勾要接的星级。保存后下一轮按这份来。领奖不看这份勾选。</p>
         <p v-if="!guildCatalog.length" class="muted">还没读到任务表。</p>
         <template v-else>
           <label class="guild-task">任务
@@ -196,7 +196,7 @@ function toggleGuild(id, on) {
       </FoldPart>
       <p v-if="!guildBoard" class="muted">还没读到公会任务</p>
       <template v-else>
-        <p class="muted">今日参与是游戏里的参与次数。参加一次加一，身上这些任务已经算进去了，不再另加。领奖不加次数。活跃任务是另一项，不进这 5 个。可领奖是整队都完成，游戏里按钮是领取。自己做完、队友还没齐是等队友，游戏里是强制完成，这里不强制完成。<span v-if="guildBoard.read_at"> {{ guildBoard.read_at }} 读到的。</span></p>
+        <p class="muted">今日参与是游戏里的参与次数。整队都完成才能领奖。自己做完、队友还没齐时这里不会强制完成。<span v-if="guildBoard.read_at"> {{ guildBoard.read_at }} 读到的。</span></p>
         <p v-if="!guildBoard.tasks.length" class="muted">身上没有任务。</p>
         <div v-else class="wide">
           <table>
@@ -255,7 +255,7 @@ function toggleGuild(id, on) {
       <p v-if="rewardJob">战役奖励 {{ rewardJob.status }} {{ rewardJob.detail }}<button v-if="rewardJob.status === '排队' || rewardJob.status === '正在做'" type="button" class="ghost" @click="cancelDaily(rewardJob).catch((e) => showErr(e.message))">关停</button></p>
       <p v-if="printJob">图纸 {{ printJob.status }} {{ printJob.detail }}<button v-if="printJob.status === '排队' || printJob.status === '正在做'" type="button" class="ghost" @click="cancelDaily(printJob).catch((e) => showErr(e.message))">关停</button></p>
       <p>体力 {{ liveText(thew) }} · 当前积分 {{ liveText(score) }}</p>
-      <p class="muted">进入这一页会读一次体力和当前积分。只在周五 10:00 到周六 22:00（本机时间）进攻和领奖。点进攻就按体力打这一轮。同一等级一直打，直到体力不够、体力不再下降或被拒绝。领奖励、领图纸单独发，不跟在进攻后面。等级记在这个登录账号上。</p>
+      <p class="muted">周五 10:00 到周六 22:00 可进攻和领奖。点进攻会打到体力不够。领奖励和领图纸要单独点。</p>
     </details>
     <div class="lock-row">
       <h2>最近执行</h2>
@@ -278,7 +278,7 @@ function toggleGuild(id, on) {
       </table>
     </div>
     <h2>今日进度</h2>
-    <p class="muted">点开关就保存。跑一轮时按这里的开和关做。标着恢复中的项先不能开。</p>
+    <p class="muted">点开关就保存。跑一轮时按这里的开和关做。</p>
     <p v-if="!progressTasks.length" class="muted">还没有任务表。</p>
     <div v-else class="wide">
       <table>

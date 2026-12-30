@@ -209,7 +209,7 @@ async function submitPwd() {
       <p v-else-if="err && errAt === 'wargame'" class="err">{{ err }}</p>
       <p v-else-if="histNote" class="muted">{{ histNote }}</p>
       <template v-else-if="histPairs.length">
-        <p class="muted">同一对保留最近 10 场简易战报。最近一场留下将领和参谋，点深度解析看。时间是北京时间。</p>
+        <p class="muted">同一对手保留最近 10 场。点深度解析看将领和参谋。</p>
         <template v-for="pair in histSlice" :key="pair.uid">
           <p class="wg-saved">{{ pair.name || pair.uid }}</p>
           <template v-for="fight in pair.fights" :key="pair.uid + '-' + fight.id + '-' + fight.at">
@@ -231,7 +231,7 @@ async function submitPwd() {
         <p v-if="err && errAt === 'fail'" class="err">{{ err }}</p>
         <p v-if="!failQq && !(err && errAt === 'fail')" class="muted">还没有攻打 QQ，没有战败库。</p>
         <template v-if="failQq">
-          <p class="muted">打不过的人按 UID 记在这个攻打号上，换一座城也还是这个人。清城和绕路都会避开他们。去掉这个 UID，或者整库清空，就可以再打。同一个攻打 QQ 绑了几个登录账号，用的是同一份。</p>
+          <p class="muted">打不过的人会记在这里，清城时会避开。重置或清空后可以再打。</p>
           <p v-if="failItems.length">目前记了 {{ failCount }} 人。</p>
           <p v-else class="muted">还没有战败记录。</p>
           <form class="fail-one" @submit.prevent="resetOne().catch((e) => showErr(e.message, 'fail'))">
@@ -271,7 +271,7 @@ async function submitPwd() {
       {{ me.username }} · {{ me.tier || "初级" }}<template v-if="me.expires_at"> · 有效期至 {{ me.expires_at }}</template>
     </p>
     <p>区服：<template v-if="me.region">{{ me.region }}区</template><template v-else>还没识别</template></p>
-    <p class="muted">攻打号登录游戏后，从游戏链接里自动识别。目前只有 1 区支持订阅敌方。</p>
+    <p class="muted">登录游戏后会自动识别区服。目前只有 1 区支持订阅敌方。</p>
     <p v-if="!regionReady" class="muted">正在看区服。</p>
     <form v-else-if="regions.length" class="stack" @submit.prevent="switchRegion().catch((e) => showErr(e.message, 'region'))">
       <label>换到
@@ -284,7 +284,7 @@ async function submitPwd() {
       <span v-if="regionNote" class="muted">{{ regionNote }}</span>
     </form>
     <p v-else class="muted">还没有区服列表，不能切换。</p>
-    <p v-if="regions.length" class="muted">已经连着的话，这次不断开，下次重连才进新区服。</p>
+    <p v-if="regions.length" class="muted">已经在线时，下次重连才进新区服。</p>
     <p v-if="err && errAt === 'region'" class="err">{{ err }}</p>
     <p>今天拒绝超级强攻 {{ me.storm_day ?? 0 }} 次</p>
     <h3>修改密码</h3>

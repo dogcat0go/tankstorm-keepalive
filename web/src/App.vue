@@ -1007,7 +1007,7 @@ function askAttackHere() {
   api("/api/attack-here", {}).catch(() => {});
 }
 
-const EQUIP_NOTES = ["正在等攻打线程", "正在读装备栏", "这次没读到装备栏"];
+const EQUIP_NOTES = ["正在等攻打号", "正在读装备栏", "这次没读到装备栏"];
 let equipNoteAt = 0;
 
 function boxesRead(cards) {
