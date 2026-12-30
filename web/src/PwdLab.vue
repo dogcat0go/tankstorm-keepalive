@@ -9,6 +9,7 @@ const password = ref("");
 const qqUin = ref("");
 const qqPwd = ref("");
 const lowLogin = ref(false);
+const smsCode = ref("");
 const busy = ref(false);
 const err = ref("");
 const lab = ref(null);
@@ -57,6 +58,7 @@ function phaseText(p) {
     ok: "登录完成",
     fail: "失败",
     captcha: "要滑块",
+    sms: "要短信验证",
   }[p] || p || "—";
 }
 
@@ -159,6 +161,21 @@ async function openSlider() {
   }
 }
 
+async function sendSms() {
+  err.value = "";
+  busy.value = true;
+  try {
+    lab.value = await api("/api/pwd-lab/sms", {});
+    if (lab.value && lab.value.msg && lab.value.msg.indexOf("成功") < 0) err.value = lab.value.msg;
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function submitSms() {
+  await pwdLogin({ sms_code: smsCode.value });
+}
+
 async function pwdLogin(extra) {
   err.value = "";
   busy.value = true;
@@ -168,6 +185,7 @@ async function pwdLogin(extra) {
       password: qqPwd.value,
       low_login: lowLogin.value,
       ...(extra && extra.ticket ? { ticket: extra.ticket, randstr: extra.randstr } : {}),
+      ...(extra && extra.sms_code ? { sms_code: extra.sms_code } : {}),
     });
     lab.value = data;
     if (data.phase === "captcha") {
@@ -236,7 +254,8 @@ onBeforeUnmount(dropCaptcha);
         <button type="button" class="ghost" @click="logout">退出</button>
       </p>
       <p class="muted">
-        走 ptlogin2 账号密码（pt_tea=2）。默认与现有扫码同一套 xlogin（low_login=0），方便对照时效。
+        走 QQ 游戏大厅的 ptlogin2 账号密码（pt_tea=2）。默认与现有扫码同一套 xlogin（low_login=0），方便对照时效。
+        滑块之后如果回 10009，就按大厅验证页发短信，再提交验证码。
         勾选「下次自动登录」才会带 low_login_enable=1、720 小时。票据写在独立文件里，不绑攻打号、不拉攻打线程。
         第一次腾讯常会要滑块，在本页划完即可；划过并登录成功后设备记录会留下，下次密码登录可能就不用再验证。
         清掉测试票据会把设备记录一并清掉，滑块可能又会出现。扫码登录不用在这里测。无过期表示腾讯没给 Expires。
@@ -261,6 +280,12 @@ onBeforeUnmount(dropCaptcha);
           >打开滑动验证</button>
           <button type="button" class="ghost" @click="checkGame().catch((e) => (err = e.message))">访问游戏页校验</button>
           <button type="button" class="ghost" @click="clearLab().catch((e) => (err = e.message))">清掉测试票据</button>
+        </p>
+        <p v-if="lab && lab.phase === 'sms'" class="proc">
+          <span>手机 {{ lab.phone || "已省略" }}</span>
+          <button type="button" :disabled="busy" @click="sendSms().catch((e) => (err = e.message))">发送验证码</button>
+          <input v-model="smsCode" inputmode="numeric" maxlength="6" placeholder="短信验证码" />
+          <button type="button" :disabled="busy" @click="submitSms().catch((e) => (err = e.message))">提交验证码</button>
         </p>
       </form>
       <p v-if="lab" class="muted">

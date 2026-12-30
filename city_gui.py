@@ -1097,6 +1097,22 @@ class App(tk.Tk):
             if self._stop.is_set():
                 self._ui(lambda want=expect: self._login_done(False, "", want))
                 return
+            if result.get("sms"):
+                sent = qq.send_login_sms()
+                if not sent.get("ok"):
+                    self._ui(lambda m=sent.get("msg") or "短信没有发出": self._pwd_done(
+                        False, "", m, expect))
+                    return
+                code = self._ask_sms(result.get("phone") or "")
+                if not code or self._stop.is_set():
+                    self._ui(lambda want=expect: self._login_done(False, "", want))
+                    return
+                result = qq.password_login(
+                    expect, password, low_login=True, sms_code=code)
+                if result.get("sms"):
+                    self._ui(lambda m=result.get("msg") or "短信验证码输入错误": self._pwd_done(
+                        False, "", m, expect))
+                    return
             got = str(qq.uin or "").strip()
             ok = bool(result.get("ok")) and got == expect
             if not ok:
@@ -1118,6 +1134,24 @@ class App(tk.Tk):
                 o, u, m if not o else "", want))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _ask_sms(self, phone):
+        box = {"code": ""}
+        done = threading.Event()
+
+        def ask():
+            from tkinter import simpledialog
+            tip = "请输入短信验证码"
+            if phone:
+                tip += f"（{phone}）"
+            box["code"] = simpledialog.askstring("短信验证", tip, parent=self) or ""
+            done.set()
+
+        self._ui(ask)
+        while not done.wait(0.2):
+            if self._stop.is_set():
+                return ""
+        return str(box.get("code") or "").strip()
 
     def _pwd_done(self, ok, uin, msg, expect):
         self._set_busy(False)

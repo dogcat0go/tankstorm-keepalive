@@ -2297,8 +2297,16 @@ class QQSession:
         return login_in_window(
             self, uin, password, low_login=low_login, on_status=on_status, stop=stop)
 
+    def send_login_sms(self) -> dict:
+        """10009 之后按大厅验证页发送短信。"""
+        from .pwd_sms import send_sms
+        pending = getattr(self, "_pwd_pending", None) or {}
+        if not pending.get("sms"):
+            return {"ok": False, "msg": "这次登录还没到短信验证"}
+        return send_sms(self)
+
     def password_login(self, uin: str, password: str, low_login: bool = False,
-                       ticket: str = "", randstr: str = "") -> dict:
+                       ticket: str = "", randstr: str = "", sms_code: str = "") -> dict:
         """ptlogin2 账号密码登录。第一次要滑块时把 sid 交给页面，用户划完再带着 ticket 继续。
 
         low_login 为真时带 low_login_enable=1、low_login_hour=720（下次自动登录）。
@@ -2315,7 +2323,19 @@ class QQSession:
 
         pending = getattr(self, "_pwd_pending", None) or {}
         fresh = pending.get("uin") == uin and time.time() - float(pending.get("at") or 0) < 600
+        sms_code = str(sms_code or "").strip()
+        if sms_code and fresh and pending.get("sms"):
+            return self._pt_password_submit(
+                pending.get("password") or password, pending,
+                low_login=bool(pending.get("low_login")),
+                ticket=pending.get("ticket") or "",
+                randstr=pending.get("randstr") or "",
+                sms_code=sms_code)
         if ticket and randstr and fresh:
+            pending["ticket"] = ticket
+            pending["randstr"] = randstr
+            pending["password"] = password
+            pending["low_login"] = low_login
             return self._pt_password_submit(
                 password, pending, low_login=low_login, ticket=ticket, randstr=randstr)
 
@@ -2390,7 +2410,7 @@ class QQSession:
             password, pending, low_login=low_login, ticket="", randstr="")
 
     def _pt_password_submit(self, password: str, pending: dict, low_login: bool = False,
-                            ticket: str = "", randstr: str = "") -> dict:
+                            ticket: str = "", randstr: str = "", sms_code: str = "") -> dict:
         uin = pending.get("uin") or ""
         salt = bytes.fromhex(pending.get("salt_hex") or "")
         if len(salt) < 8:
@@ -2427,24 +2447,53 @@ class QQSession:
         if ticket:
             params["ticket"] = ticket
             params["rand_str"] = randstr
+        if sms_code:
+            params["pt_sms_code"] = sms_code
         if low_login:
             params["low_login_enable"] = "1"
             params["low_login_hour"] = "720"
+        from .pwd_sms import LOGIN_REFERER, LOGIN_URL, SMS_BAD, SMS_NEED, parse_login_cb
+        login_url = LOGIN_URL if sms_code else "https://ssl.ptlogin2.qq.com/login"
         try:
             r = self.session.get(
-                "https://ssl.ptlogin2.qq.com/login",
+                login_url,
                 params=params,
-                headers={"Referer": "https://xui.ptlogin2.qq.com/"},
+                headers={"Referer": LOGIN_REFERER},
                 timeout=20)
         except requests.RequestException as exc:
             return {"ok": False, "captcha": False, "code": "", "msg": f"login 失败: {exc}"}
 
-        m = re.search(r"ptuiCB\('(\d+)','\d+','([^']*)','\d+','([^']*)'", r.text or "")
-        if not m:
+        parsed = parse_login_cb(r.text or "")
+        if not parsed:
             head = (r.text or "")[:120].replace("\n", " ")
             return {"ok": False, "captcha": False, "code": "",
                     "msg": f"login 响应无法解析：{head}"}
-        code, url, msg = m.group(1), m.group(2), m.group(3)
+        code, url, msg = parsed["code"], parsed["url"], parsed["msg"]
+        if code == SMS_NEED:
+            pending["sms"] = True
+            pending["password"] = password
+            pending["ticket"] = ticket
+            pending["randstr"] = randstr
+            pending["low_login"] = low_login
+            pending["at"] = time.time()
+            self._pwd_pending = pending
+            self._save_cookies()
+            phone = self._cookie("pt_sms_phone") or parsed.get("phone") or ""
+            log.info("密码登录要短信验证 uin=%s", uin)
+            return {
+                "ok": False, "captcha": False, "sms": True, "code": code,
+                "phone": phone,
+                "msg": "请发送短信验证码" + (f"，手机 {phone}" if phone else ""),
+            }
+        if code == SMS_BAD:
+            pending["sms"] = True
+            self._pwd_pending = pending
+            log.info("短信验证码不对 uin=%s", uin)
+            return {
+                "ok": False, "captcha": False, "sms": True, "code": code,
+                "phone": self._cookie("pt_sms_phone") or "",
+                "msg": msg or "短信验证码输入错误",
+            }
         if code != "0":
             self._pwd_pending = None
             log.info("密码登录被拒 uin=%s code=%s %s", uin, code, (msg or "")[:60])

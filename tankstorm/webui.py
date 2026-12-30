@@ -2018,6 +2018,9 @@ def _handler(config: dict):
                 if path == "/api/pwd-lab/login":
                     _json(self, 200, pwd_lab.login(user["id"], data))
                     return
+                if path == "/api/pwd-lab/sms":
+                    _json(self, 200, pwd_lab.send_sms(user["id"]))
+                    return
                 if path == "/api/pwd-lab/check":
                     _json(self, 200, pwd_lab.check(user["id"]))
                     return

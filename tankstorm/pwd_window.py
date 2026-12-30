@@ -668,18 +668,26 @@ def _submit(session, password, pending, low_login, ticket, randstr, win, on_stat
     code, url, msg = m.group(1), m.group(2), m.group(3)
     if code == "10009":
         try:
-            _take_cookies(session, [c for c in win.dump_cookies() if c.get("name") in DEVICE_COOKIES])
+            _take_cookies(session, win.dump_cookies())
         except (OSError, TimeoutError):
             pass
-        win.close()
-        log.info("密码登录要手机验证 uin=%s %s，改推送到手机", uin, (msg or "")[:40])
+        pending["sms"] = True
+        pending["password"] = password
+        pending["ticket"] = ticket
+        pending["randstr"] = randstr
+        pending["low_login"] = low_login
+        pending["at"] = time.time()
+        session._pwd_pending = pending
+        session._save_cookies()
+        phone = session._cookie("pt_sms_phone") or msg or ""
+        log.info("密码登录要短信验证 uin=%s", uin)
         if on_status:
-            on_status(f"请在手机 QQ 上确认登录 {uin}")
-        ok = session.qr_login(push_uin=uin, stop=stop)
-        if ok:
-            return {"ok": True, "captcha": False, "code": "0", "msg": "手机已确认"}
-        note = getattr(session, "_login_note", "") or "手机没有确认登录"
-        return _fail(note)
+            on_status("请发送短信验证码" + (f"，手机 {phone}" if phone else ""))
+        return {
+            "ok": False, "captcha": False, "sms": True, "code": code,
+            "phone": phone,
+            "msg": "请发送短信验证码" + (f"，手机 {phone}" if phone else ""),
+        }
     if code != "0":
         log.info("密码登录被拒 uin=%s code=%s %s", uin, code, (msg or "")[:60])
         text = msg or f"登录失败 code={code}"
